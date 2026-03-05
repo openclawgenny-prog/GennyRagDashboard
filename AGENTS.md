@@ -130,8 +130,11 @@ When the task involves code changes, fixes, implementation, or building anything
 
 ### Direct Spawns (no PM needed)
 
+**Spawn ux-designer directly when:**
+- Standalone UI audit with no implementation follow-up needed
+
 **Spawn solution-architect directly when:**
-- Pure design/architecture question with no coding involved
+- Pure backend design/architecture question with no coding involved
 - DB schema design before any implementation
 - "How should I architect..." scoping questions
 

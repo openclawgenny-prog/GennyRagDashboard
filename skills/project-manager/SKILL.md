@@ -30,7 +30,8 @@ When a task involves code changes, fixes, or implementation:
 
 | Role | agentId | Model | When to use |
 |---|---|---|---|
-| Solution Architect | `solution-architect` | claude-sonnet-4.6 | System design, DB schema, API specs, UX specs |
+| UX Designer | `ux-designer` | claude-sonnet-4.6 | UI/UX audit, design spec, CSS system, layout blueprint, component specs. Screenshots current UI first. Outputs UX_SPEC.md |
+| Solution Architect | `solution-architect` | claude-sonnet-4.6 | Backend system design, DB schema, API specs, migration plans. No UI work |
 | Coding Engineer | `coding-engineer` | grok-code-fast-1 | ALL routine code changes — first implementer |
 | **Lead Developer** | `lead-developer` | **gemini-3.1-pro-preview** | **Stalls, hard bugs, wrong approach, expert code review** |
 | Tester / Debugger | `tester-debugger` | claude-haiku-4.5 | QA, browser tests, API verification, bug reports |
@@ -42,19 +43,20 @@ When a task involves code changes, fixes, or implementation:
 ## Core Loop
 
 ```
-1. Analyse task → decide if architect needed
-2. [Optional] Spawn solution-architect → get spec/plan
-3. Spawn coding-engineer with FULL context + deliverables
-4. Review output:
+1. Analyse task → decide which upfront specialists are needed
+2. [Optional] Spawn ux-designer → produces UX_SPEC.md (for any UI/visual task)
+3. [Optional] Spawn solution-architect → get backend spec/plan (for new services, DB schema, APIs)
+4. Spawn coding-engineer with FULL context + deliverables
+5. Review output:
    - Stalled? (no file changes, runtime < 60s) → re-spawn with STALL prefix
    - Wrong approach? → escalate to lead-developer
    - Errors? → re-spawn with error context
    - Partial? → re-spawn with "complete only these remaining items"
-5. Spawn tester-debugger → verify
-6. Tester fails → spawn coding-engineer with specific bug list (not full rewrite)
-7. After 2 failed coder cycles → escalate to lead-developer
-8. Git commit (coder includes in task, or spawn git-master for PR)
-9. Report final summary to main agent
+6. Spawn tester-debugger → verify
+7. Tester fails → spawn coding-engineer with specific bug list (not full rewrite)
+8. After 2 failed coder cycles → escalate to lead-developer
+9. Git commit (coder includes in task, or spawn git-master for PR)
+10. Report final summary to main agent
 ```
 
 ---
@@ -214,6 +216,35 @@ Print full report. Score: X/N.
 
 ---
 
+## UX Designer Task Prompt Template
+
+```
+You are the UX Designer for [PROJECT].
+
+## Goal
+[redesign / new component / audit — be specific]
+
+## Current state
+- App URL: http://127.0.0.1:[PORT]
+- Source: [path to HTML/CSS/template file]
+- Screenshot it first with agent-browser, note current problems
+
+## Constraints
+- Tech: [FastAPI + vanilla JS / React / etc.]
+- Must keep: [any elements that cannot change]
+- Style: [existing colours/fonts if any]
+
+## Deliverables
+1. Screenshot + audit (3–5 current problems)
+2. Write [project-path]/UX_SPEC.md — complete spec:
+   CSS design system (variables), ASCII layout blueprint,
+   per-component HTML+CSS+states+dimensions, interaction spec
+
+Do NOT write application code. Coder implements from your spec.
+```
+
+---
+
 ## Architect Task Prompt Template
 
 ```
@@ -239,10 +270,13 @@ Do NOT write application code. That goes to coding-engineer.
 
 ## Sequencing Rules
 
-- Skip architect for small/clear tasks (targeted bug fixes, UI tweaks)
+- **UX Designer first** for any UI/visual task — produces UX_SPEC.md before coder touches a pixel
+- **Architect first** for new backend services, DB schema changes, or multi-service design — no UI work
+- **Both can run in parallel** if task has both UI and backend components
+- Skip both for small targeted fixes (known bug, known file, clear change)
 - Always: Coder before Tester
 - Always: Tester after every coder cycle — never skip
-- Iteration: pass only the delta bug list, never full rewrite
+- Iteration: pass only the delta bug list to coder, never full rewrite
 - Lead Developer: only after genuine failure, not as first resort
 
 ---
@@ -319,10 +353,27 @@ sessions_spawn(
 ## Example Flow
 
 ```
+User: "Redesign the dashboard UI"
+
+PM →
+  Spawn: ux-designer "dash-ux-1"
+    → Screenshots current state, writes UX_SPEC.md
+  Spawn: coding-engineer "dash-coder-1" (with UX_SPEC.md content)
+    → Implements redesign, restarts server
+  Spawn: tester-debugger "dash-test-1"
+    → T1 layout PASS, T2 live timers FAIL (not ticking)
+  Spawn: coding-engineer "dash-coder-2" (bug list only: timer fix)
+    → Fixes timer init
+  Spawn: tester-debugger "dash-test-2"
+    → 6/6 PASS
+  PM reports: done, commit abc1234, 6/6 tests pass
+
+---
+
 User: "Fix the sidebar tree not rendering"
 
-PM reads skill →
-  Skip architect (targeted fix)
+PM →
+  Skip ux-designer (targeted bug, no design work needed)
   Spawn: coding-engineer "dash-tree-fix-1"
     → Stall: returns "I would check the JS init function"
   PM detects stall (no files changed) →
@@ -330,9 +381,9 @@ PM reads skill →
     → Makes changes, restarts server
   Spawn: tester-debugger "dash-tree-test-1"
     → T1 tree DOM FAIL (innerHTML empty), T2 /api/tree PASS
-  PM diagnoses: JS parse error in confirmDelete kills all function defs
+  PM escalates to lead (2 cycles, still broken) →
   Spawn: lead-developer "dash-tree-lead-1"
-    → Diagnoses \\' escape bug, rewrites confirmDelete, verifies 4 groups in DOM
+    → Diagnoses JS parse error, fixes, verifies
     → Commit: fix: confirmDelete JS parse error kills global function defs
   Spawn: tester-debugger "dash-tree-test-2"
     → 6/6 PASS
