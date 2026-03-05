@@ -53,6 +53,16 @@ def get_conn():
     conn = psycopg2.connect(DB_DSN)
     return conn
 
+def serial(obj):
+    """Recursively convert datetime/date/UUID to JSON-safe types."""
+    if isinstance(obj, dict):
+        return {k: serial(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [serial(i) for i in obj]
+    if hasattr(obj, 'isoformat'):
+        return obj.isoformat()
+    return obj
+
 # Sync admin from config to rag_users (upsert)
 def sync_admin():
     username = ADMIN_CREDENTIALS.get('username','admin')
@@ -113,246 +123,275 @@ def build_dashboard_html():
 <title>Genny RAG Dashboard</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <style>
-  /* Simple dark theme tweaks */
-  .sidebar::-webkit-scrollbar{height:8px;width:8px}
-  .modal-backdrop{background:rgba(2,6,23,0.7)}
+:root{
+  --bg: #0a0a0f;
+  --surface: #111118;
+  --surface-el: #1a1a24;
+  --border: #2a2a3a;
+  --accent: #6366f1;
+  --accent-hover: #818cf8;
+  --success: #10b981;
+  --danger: #ef4444;
+  --text: #f1f5f9;
+  --text-sec: #94a3b8;
+  --text-muted: #475569;
+}
+html,body{height:100%}
+body{background:var(--bg); color:var(--text); font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial}
+.app{min-height:100vh; display:flex}
+.sidebar{width:260px; background:var(--surface); border-right:1px solid var(--border); padding:16px}
+.main{flex:1; margin-left:260px}
+.topbar{height:64px; display:flex; align-items:center; justify-content:space-between; padding:0 20px; border-bottom:1px solid var(--border); background:linear-gradient(90deg, rgba(17,17,24,0.6), rgba(17,17,24,0.4))}
+.stats-chips{display:flex; gap:12px}
+.card{background:var(--surface); border:1px solid rgba(255,255,255,0.03); padding:12px; border-radius:8px}
+.groups-list{margin-top:12px; overflow:auto; max-height:calc(100vh - 180px)}
+.group-item{display:flex; align-items:center; justify-content:space-between; padding:8px; border-radius:8px; transition:all .18s cubic-bezier(.2,.9,.3,1)}
+.group-item:hover{background:rgba(255,255,255,0.02)}
+.group-item.active{background:rgba(99,102,241,0.08); box-shadow:none; border-left:4px solid var(--accent);}
+.project-list{margin-left:12px; margin-top:6px}
+.tab-bar{display:flex; gap:8px}
+.tab{padding:8px 12px; border-radius:8px; background:var(--surface); cursor:pointer; transition:all .15s}
+.tab.active{background:linear-gradient(90deg,var(--accent),var(--accent-hover)); color:#072;}
+.upload-zone{border:2px dashed var(--border); background:rgba(255,255,255,0.01); border-radius:12px; padding:18px; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:8px}
+.upload-zone.dragover{background:rgba(99,102,241,0.06); border-color:var(--accent)}
+.skeleton{background:linear-gradient(90deg, rgba(255,255,255,0.02), rgba(255,255,255,0.04), rgba(255,255,255,0.02)); border-radius:6px; height:16px; animation:shimmer 1.4s infinite}
+@keyframes shimmer{0%{background-position:-200px 0}100%{background-position:200px 0}}
+.toast-wrap{position:fixed; top:16px; right:16px; display:flex; flex-direction:column; gap:8px; z-index:50}
+.toast{background:var(--surface-el); padding:10px 14px; border-radius:8px; box-shadow:0 8px 24px rgba(2,6,23,0.6); border:1px solid var(--border); color:var(--text); min-width:200px; display:flex; align-items:center; justify-content:space-between}
+.confirm-row{background:rgba(239,68,68,0.05); padding:8px; display:flex; gap:8px; align-items:center}
+.search-result{background:var(--surface); border:1px solid var(--border); padding:12px; border-radius:10px; display:flex; gap:12px; align-items:flex-start}
+.score-bar{height:8px; border-radius:6px; background:linear-gradient(90deg,var(--success),#f59e0b,#ef4444)}
+.empty-state{display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px; color:var(--text-sec)}
+.fade-enter{opacity:0; transform:translateY(6px)}
+.fade-enter.fade-enter-active{opacity:1; transform:none; transition:all .18s}
 </style>
 </head>
-<body class="bg-slate-900 text-slate-100 min-h-screen">
-  <div class="flex">
-    <!-- Sidebar -->
-    <aside class="sidebar w-60 bg-slate-800 border-r border-slate-700 min-h-screen p-4 fixed">
-      <div class="flex items-center justify-between mb-4">
-        <h3 class="text-sm font-semibold text-slate-200">GROUPS</h3>
-        <button id="add-group-btn" title="Add group" class="text-indigo-400">+</button>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div style="display:flex;align-items:center;justify-content:space-between">
+      <div style="font-weight:600">Groups</div>
+      <button id="new-group" class="px-2 py-1" title="New group">+ New</button>
+    </div>
+    <div id="groups-list" class="groups-list"></div>
+    <div style="margin-top:12px;font-size:12px;color:var(--text-sec)">+ New Group appears here. Hover a group to reveal +Project.</div>
+  </aside>
+
+  <div class="main">
+    <div class="topbar">
+      <div style="display:flex;align-items:center;gap:12px">
+        <div style="font-size:20px">🗄️</div>
+        <div>
+          <div style="font-weight:600">Genny RAG Dashboard</div>
+          <div id="top-sub" style="font-size:12px;color:var(--text-sec)">Loading...</div>
+        </div>
       </div>
-      <div id="groups-list" class="space-y-2 overflow-auto" style="max-height:calc(100vh - 140px)"></div>
-      <div class="mt-6 text-xs text-slate-400">Tip: click a group to filter projects. Click project to open.</div>
-    </aside>
-
-    <!-- Main content -->
-    <div class="flex-1 ml-60">
-      <!-- Top bar -->
-      <header class="flex items-center justify-between px-6 py-4 border-b border-slate-700 bg-gradient-to-r from-slate-900 to-slate-800">
-        <div class="flex items-center space-x-4">
-          <div class="text-2xl">🗄️</div>
-          <div>
-            <div class="text-lg font-semibold text-indigo-300">Genny RAG Dashboard</div>
-            <div id="top-stats" class="text-sm text-slate-400">Loading stats...</div>
-          </div>
+      <div style="display:flex;align-items:center;gap:12px">
+        <div id="stats" class="stats-chips"></div>
+        <div id="user-menu" style="display:flex;align-items:center;gap:8px">
+          <div id="username" style="padding:6px 10px;border-radius:8px;background:var(--surface-el)"></div>
+          <a href="/logout" style="color:var(--text-sec)">Logout</a>
         </div>
-        <div class="flex items-center space-x-4">
-          <div id="user-badge" class="text-sm text-slate-300 px-3 py-1 rounded bg-slate-700">—</div>
-          <a id="logout-link" href="/logout" class="text-slate-300 text-sm">Logout</a>
-        </div>
-      </header>
+      </div>
+    </div>
 
-      <!-- Tabs and content -->
-      <main class="p-6">
-        <div class="mb-4">
-          <nav class="flex space-x-2">
-            <button class="tab-btn px-3 py-2 bg-slate-800 rounded text-slate-200" data-tab="documents">Documents</button>
-            <button class="tab-btn px-3 py-2 bg-slate-800 rounded text-slate-200" data-tab="search">Search</button>
-            <button id="admin-tab-btn" class="tab-btn px-3 py-2 bg-slate-800 rounded text-slate-200 hidden" data-tab="admin">Admin</button>
-          </nav>
-        </div>
+    <main style="padding:20px">
+      <div class="tab-bar" style="margin-bottom:12px">
+        <div class="tab active" data-tab="documents">Documents</div>
+        <div class="tab" data-tab="search">Search</div>
+        <div class="tab" data-tab="admin" id="admin-tab" style="display:none">Admin</div>
+      </div>
 
-        <section id="tab-documents" class="tab-panel">
-          <div class="mb-4 text-sm text-slate-400" id="breadcrumb">Select a group & project</div>
-          <div class="mb-4">
-            <form id="upload-form" class="flex items-center space-x-2">
-              <input id="upload-file" type="file" class="text-slate-200" />
-              <select id="upload-project" class="bg-slate-700 text-slate-200 p-2 rounded"></select>
-              <button type="button" id="upload-btn" class="px-3 py-2 bg-indigo-600 rounded">Upload</button>
-            </form>
-          </div>
-          <div class="bg-slate-800 rounded border border-slate-700 overflow-auto">
-            <table class="min-w-full text-sm">
-              <thead class="text-slate-400">
-                <tr class="text-left"><th class="p-3">Filename</th><th class="p-3">Chunks</th><th class="p-3">Indexed</th><th class="p-3">Actions</th></tr>
-              </thead>
-              <tbody id="documents-table" class="divide-y divide-slate-700"></tbody>
-            </table>
-          </div>
-        </section>
-
-        <section id="tab-search" class="tab-panel hidden">
-          <div class="mb-4 flex space-x-2">
-            <input id="search-q" class="flex-1 p-2 bg-slate-800 rounded text-slate-200" placeholder="Enter query..." />
-            <select id="search-project" class="bg-slate-700 text-slate-200 p-2 rounded"><option value="">All projects</option></select>
-            <button id="search-btn" class="px-3 py-2 bg-indigo-600 rounded">Search</button>
-          </div>
-          <div id="search-results" class="space-y-4"></div>
-        </section>
-
-        <section id="tab-admin" class="tab-panel hidden">
-          <div class="mb-6 flex justify-between items-center">
-            <h4 class="text-lg font-semibold">Users</h4>
-            <button id="new-user-btn" class="px-3 py-2 bg-indigo-600 rounded">+ New User</button>
-          </div>
-          <div class="mb-6">
-            <div class="bg-slate-800 rounded border border-slate-700 overflow-auto">
-              <table class="min-w-full text-sm">
-                <thead class="text-slate-400"><tr><th class="p-3">Username</th><th class="p-3">Groups</th><th class="p-3">Admin</th><th class="p-3">Actions</th></tr></thead>
-                <tbody id="users-table" class="divide-y divide-slate-700"></tbody>
-              </table>
+      <div id="content-area">
+        <section id="documents-view">
+          <div id="breadcrumb" style="margin-bottom:12px;color:var(--text-sec)">Select a group & project</div>
+          <div style="display:flex;gap:12px;margin-bottom:12px;align-items:center">
+            <div style="flex:1">
+              <div id="upload-zone" class="upload-zone">
+                <div style="font-size:36px;color:var(--accent)">⤴</div>
+                <div style="font-weight:600">Drag & drop documents or click to browse</div>
+                <div style="font-size:12px;color:var(--text-sec)">Supported: pdf, txt, md, docx — 100MB limit</div>
+                <input id="upload-input" type="file" style="display:none" />
+                <div style="display:flex;gap:8px;margin-top:8px">
+                  <select id="upload-project-select" class="card"></select>
+                  <button id="upload-action" class="card" style="background:var(--accent);color:#fff;border:none">Upload</button>
+                </div>
+              </div>
+            </div>
+            <div style="width:320px">
+              <div class="card">
+                <div style="font-weight:600">Project Info</div>
+                <div id="project-info" style="margin-top:8px;color:var(--text-sec)">No project selected</div>
+              </div>
             </div>
           </div>
 
-          <div>
-            <h4 class="text-lg font-semibold mb-2">Groups</h4>
-            <div id="admin-groups" class="space-y-2 mb-4"></div>
-            <h4 class="text-lg font-semibold mb-2">Projects</h4>
-            <div id="admin-projects" class="space-y-2"></div>
+          <div class="card">
+            <div style="overflow:auto">
+              <table style="width:100%;border-collapse:collapse">
+                <thead style="color:var(--text-sec);font-size:12px;text-align:left"><tr><th style="padding:8px">Filename</th><th style="padding:8px">Chunks</th><th style="padding:8px">Date</th><th style="padding:8px">Size</th><th style="padding:8px">Actions</th></tr></thead>
+                <tbody id="documents-table"></tbody>
+              </table>
+            </div>
           </div>
         </section>
 
-      </main>
-    </div>
-  </div>
+        <section id="search-view" style="display:none">
+          <div style="display:flex;justify-content:center;margin:24px 0">
+            <input id="search-input" placeholder="Search documents, projects or content..." style="width:60%;padding:12px;border-radius:12px;background:var(--surface-el);border:1px solid var(--border);color:var(--text)" />
+            <select id="search-project-filter" style="margin-left:8px;padding:8px;border-radius:8px;background:var(--surface);border:1px solid var(--border)"></select>
+            <button id="search-go" style="margin-left:8px;padding:10px;border-radius:8px;background:var(--accent);color:#fff">Search</button>
+          </div>
+          <div id="search-results" style="display:flex;flex-direction:column;gap:8px"></div>
+        </section>
 
-  <!-- Modals -->
-  <div id="modal-root"></div>
+        <section id="admin-view" style="display:none">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+            <h3>Users</h3>
+            <button id="new-user" class="card">+ New User</button>
+          </div>
+          <div class="card" style="margin-bottom:12px">
+            <table style="width:100%"><thead style="color:var(--text-sec);font-size:12px"><tr><th style="padding:8px">User</th><th style="padding:8px">Groups</th><th style="padding:8px">Admin</th><th style="padding:8px">Actions</th></tr></thead><tbody id="users-table"></tbody></table>
+          </div>
+
+          <div style="display:flex;gap:12px">
+            <div style="flex:1" class="card">
+              <h4>Groups</h4>
+              <div id="admin-groups"></div>
+            </div>
+            <div style="flex:1" class="card">
+              <h4>Projects</h4>
+              <div id="admin-projects"></div>
+            </div>
+          </div>
+        </section>
+
+      </div>
+    </main>
+  </div>
+</div>
+
+<div id="modal-root"></div>
+<div class="toast-wrap" id="toasts"></div>
 
 <script>
-// Basic SPA logic
-let state = {user:null, groups:[], projects:[], activeGroup:null, activeProject:null, isAdmin:false};
-function el(tag, cls, txt){const e=document.createElement(tag); if(cls) e.className=cls; if(txt!==undefined) e.textContent=txt; return e}
+// State & helpers
+let state = {user:null, groups:[], projectsByGroup:{}, activeGroup:null, activeProject:null, isAdmin:false};
+function api(path, opts){ return fetch(path, opts).then(async r=>{ if(r.status===401){ window.location='/' ; throw new Error('unauthorized'); } if(r.headers.get('content-type')?.includes('application/json')) return r.json(); return r.text(); }) }
 
-async function api(path, opts){
-  const r = await fetch(path, opts);
-  if(r.status===401){ window.location = '/'; throw 'unauth'; }
-  return r.json();
+function toast(msg, opts={type:'info', timeout:3000, action:null}){
+  const id = Math.random().toString(36).slice(2,9);
+  const node = document.createElement('div'); node.className='toast'; node.id='toast-'+id; node.innerHTML = `<div>${msg}</div>`;
+  if(opts.action){ const btn=document.createElement('button'); btn.textContent=opts.action.label; btn.onclick=()=>{ opts.action.cb(); node.remove(); }; node.style.marginLeft='12px'; node.style.background='transparent'; node.style.border='none'; node.style.color='var(--accent)'; node.style.cursor='pointer'; node.style.fontWeight='600'; node.appendChild(btn); }
+  document.getElementById('toasts').appendChild(node);
+  setTimeout(()=>{node.remove()}, opts.timeout);
 }
 
-async function loadMe(){
-  try{ const me = await api('/api/me'); state.user=me; state.isAdmin = !!me.is_admin; document.getElementById('user-badge').textContent = me.username; if(state.isAdmin) document.getElementById('admin-tab-btn').classList.remove('hidden'); }catch(e){console.warn(e)}
+function showSkeletonRows(target, count=4){ target.innerHTML=''; for(let i=0;i<count;i++){ const tr=document.createElement('tr'); tr.innerHTML=`<td style="padding:8px"><div class="skeleton" style="width:60%"></div></td><td style="padding:8px"><div class="skeleton" style="width:30%"></div></td><td style="padding:8px"><div class="skeleton" style="width:40%"></div></td><td style="padding:8px"><div class="skeleton" style="width:20%"></div></td><td style="padding:8px"><div class="skeleton" style="width:20%"></div></td>`; target.appendChild(tr);} }
+
+// Initial parallel load
+async function initialLoad(){ try{
+  const [me, groups, stats] = await Promise.all([api('/api/me').catch(()=>null), api('/api/groups'), api('/api/stats')]);
+  if(!me){ window.location='/'; return; }
+  state.user = me; state.isAdmin = !!me.is_admin; document.getElementById('username').textContent = me.username; if(state.isAdmin) document.getElementById('admin-tab').style.display='inline-block';
+  state.groups = groups; renderSidebar(); renderStats(stats);
+  // auto expand first group
+  if(state.groups.length) toggleGroup(state.groups[0].id, true);
+}catch(e){ console.error(e); toast('Failed to load initial data',{timeout:6000}); }}
+
+function renderStats(stats){ const sroot=document.getElementById('stats'); sroot.innerHTML=''; const items=[{k:'Projects',v:stats.projects},{k:'Documents',v:stats.documents},{k:'Groups',v:stats.groups}]; items.forEach(it=>{ const d=document.createElement('div'); d.className='card'; d.style.minWidth='110px'; d.innerHTML=`<div style="font-weight:600">${it.v}</div><div style="font-size:12px;color:var(--text-sec)">${it.k}</div>`; sroot.appendChild(d); }); document.getElementById('top-sub').textContent = `${stats.documents} docs · ${stats.projects} projects · ${stats.groups} groups` }
+
+function renderSidebar(){ const root=document.getElementById('groups-list'); root.innerHTML=''; if(state.groups.length===0){ root.innerHTML=`<div class="empty-state"><div style="font-size:18px">No groups yet</div><div style="margin-top:8px;color:var(--text-sec)">Create a group to get started</div><button id="create-first" style="margin-top:12px;padding:8px 12px;background:var(--accent);border-radius:8px;color:#fff">Create group</button></div>`; document.getElementById('create-first').onclick=()=>openNewGroupModal(); return; }
+  state.groups.forEach(g=>{
+    const row = document.createElement('div'); row.className='group-item'; row.dataset.id=g.id; row.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><div>📁</div><div style="font-weight:600">${g.name}</div></div><div style="display:flex;align-items:center;gap:6px"><div style="background:var(--accent);color:#fff;padding:2px 6px;border-radius:999px;font-size:12px">${g.project_count||0}</div><button class="add-proj" title="Add project">+</button></div>`;
+    row.querySelector('.add-proj').onclick=(e)=>{ e.stopPropagation(); openNewProjectModal(g); };
+    row.onmouseenter=()=>{ row.classList.add('hover'); };
+    row.onmouseleave=()=>{ row.classList.remove('hover'); };
+    row.onclick=()=> toggleGroup(g.id);
+    root.appendChild(row);
+  }); }
+
+async function toggleGroup(groupId, expand=false){ const g = state.groups.find(x=>x.id==groupId); if(!g) return; // optimistic
+  // mark active visual
+  document.querySelectorAll('.group-item').forEach(el=>el.classList.remove('active'));
+  const elem = Array.from(document.querySelectorAll('.group-item')).find(x=>x.dataset.id==String(groupId)); if(elem) elem.classList.add('active');
+  state.activeGroup = g; document.getElementById('breadcrumb').textContent = g.name; // fetch projects for group if not cached
+  if(!state.projectsByGroup[groupId]){
+    const projRoot = document.getElementById('upload-project-select'); projRoot.innerHTML=''; const searchProj=document.getElementById('search-project-filter'); searchProj.innerHTML='<option value="">All projects</option>';
+    const docsTable=document.getElementById('documents-table'); showSkeletonRows(docsTable,4);
+    const projects = await api('/api/projects?group_id='+groupId);
+    state.projectsByGroup[groupId] = projects;
+    projects.forEach(p=>{ const opt = document.createElement('option'); opt.value=p.id; opt.textContent=p.name; projRoot.appendChild(opt); searchProj.appendChild(opt.cloneNode(true)); });
+    // auto-select first project
+    if(projects.length) selectProject(projects[0].id);
+    else { docsTable.innerHTML = `<tr><td colspan="5" style="padding:16px"><div class="empty-state"><div style="font-size:16px">No projects in this group</div><div style="margin-top:6px;color:var(--text-sec)">Create a project to start adding documents</div><button style="margin-top:10px;padding:8px 10px;background:var(--accent);border-radius:8px;color:#fff" onclick="openNewProjectModal(${groupId})">Create project</button></div></td></tr>`; }
+  } else { // already loaded
+    const projects = state.projectsByGroup[groupId]; if(projects.length) selectProject(projects[0].id); }
 }
 
-async function loadStats(){ const s = await api('/api/stats'); document.getElementById('top-stats').textContent = `${s.documents} docs · ${s.projects} projects · ${s.groups} groups`; }
+function selectProject(projectId){ const projects = state.projectsByGroup[state.activeGroup.id]||[]; const p = projects.find(x=>x.id==projectId); if(!p) return; state.activeProject = p; document.getElementById('project-info').textContent = `${p.name} · ${p.doc_count||0} docs`; document.getElementById('breadcrumb').textContent = state.activeGroup.name + ' > ' + p.name; renderDocuments(); }
 
-async function loadGroups(){ const gs = await api('/api/groups'); state.groups = gs; renderGroups(); renderAdminGroups(); }
-
-function renderGroups(){ const root=document.getElementById('groups-list'); root.innerHTML=''; state.groups.forEach(g=>{
-  const li = document.createElement('div'); li.className='bg-slate-700 p-2 rounded flex items-center justify-between';
-  const left = document.createElement('div'); left.className='flex items-center space-x-2';
-  const title = el('div','text-slate-200 font-medium', g.name);
-  title.style.cursor='pointer'; title.onclick = ()=>{onSelectGroup(g)};
-  left.appendChild(title);
-  li.appendChild(left);
-  const actions = document.createElement('div');
-  const plus = el('button','text-indigo-400', '+'); plus.title='Add project in group'; plus.onclick = ()=>onAddProjectPrompt(g);
-  actions.appendChild(plus);
-  li.appendChild(actions);
-  root.appendChild(li);
-}); }
-
-async function onSelectGroup(g){ state.activeGroup = g; state.activeProject = null; await loadProjects(g.id); renderBreadcrumb(); }
-
-async function loadProjects(group_id){ const ps = await api('/api/projects?group_id='+group_id); state.projects = ps; renderProjectSelector(); renderDocumentsTable(); }
-
-function renderProjectSelector(){ const sel = document.getElementById('upload-project'); sel.innerHTML=''; const sp=document.getElementById('search-project'); sp.innerHTML='<option value="">All projects</option>';
-  state.projects.forEach(p=>{ const o = document.createElement('option'); o.value=p.id; o.textContent=p.name; sel.appendChild(o); const o2=o.cloneNode(true); sp.appendChild(o2); }); }
-
-async function renderDocumentsTable(){ const tbody = document.getElementById('documents-table'); tbody.innerHTML=''; if(!state.activeGroup) return; // no group selected
-  // If no project selected, show none
-  if(!state.activeProject){ tbody.innerHTML='<tr><td class="p-4 text-slate-400" colspan="4">Select a project to view documents</td></tr>'; return; }
+async function renderDocuments(){ const tbody = document.getElementById('documents-table'); tbody.innerHTML=''; if(!state.activeProject){ tbody.innerHTML=`<tr><td colspan="5" style="padding:12px;color:var(--text-sec)">Select a project to view documents</td></tr>`; return; }
+  showSkeletonRows(tbody,3);
   const docs = await api('/api/documents?project_id='+state.activeProject.id);
+  tbody.innerHTML=''; if(!docs.length){ tbody.innerHTML=`<tr><td colspan="5" style="padding:16px"><div class="empty-state"><div style="font-size:16px">No documents yet</div><div style="margin-top:6px;color:var(--text-sec)">Upload documents to get started</div></div></td></tr>`; return; }
   docs.forEach(d=>{
-    const tr = document.createElement('tr'); tr.className='hover:bg-slate-700';
-    tr.innerHTML = `<td class="p-3">${d.filename}</td><td class="p-3">${d.chunk_count||0}</td><td class="p-3">${d.indexed_at||''}</td><td class="p-3"><button data-id="${d.doc_id}" class="delete-doc text-red-400">Delete</button></td>`;
+    const tr = document.createElement('tr'); tr.innerHTML = `<td style="padding:8px;font-weight:600">${d.filename}</td><td style="padding:8px">${d.chunk_count||0}</td><td style="padding:8px">${d.indexed_at||''}</td><td style="padding:8px">${d.size||'-'}</td><td style="padding:8px"><button class="open-doc">Open</button><button class="download-doc" style="margin-left:8px">Download</button><button class="delete-doc" style="margin-left:8px;color:var(--danger)">Delete</button></td>`;
     tbody.appendChild(tr);
-  });
-  document.querySelectorAll('.delete-doc').forEach(b=>b.onclick=async (ev)=>{ const id=b.getAttribute('data-id'); if(!confirm('Delete document?')) return; await api('/api/documents/'+id, {method:'DELETE'}); await refresh(); });
+    const del = tr.querySelector('.delete-doc'); del.onclick=()=>confirmDelete(d, tr);
+  }); }
+
+function confirmDelete(doc, row){ // insert inline confirm row
+  const p = row.parentNode; const idx = Array.from(p.children).indexOf(row);
+  const conf = document.createElement('tr'); conf.className='confirm-row'; conf.innerHTML = `<td colspan="5" style="padding:8px">Are you sure you want to delete <strong>${doc.filename}</strong>? <button id="conf-yes" style="margin-left:12px;background:var(--danger);color:#fff;padding:6px;border-radius:6px">Yes</button><button id="conf-no" style="margin-left:8px;padding:6px;border-radius:6px">No</button></td>`;
+  if(row.nextSibling) p.insertBefore(conf, row.nextSibling); else p.appendChild(conf);
+  conf.querySelector('#conf-no').onclick=()=>conf.remove(); conf.querySelector('#conf-yes').onclick=async ()=>{ try{ await api('/api/documents/'+doc.doc_id, {method:'DELETE'}); toast('Document deleted', {action:{label:'Undo', cb:()=>{ /* optimistic undo not implemented */}} , timeout:6000}); conf.remove(); await renderDocuments(); }catch(e){ toast('Delete failed',{timeout:6000}); conf.remove(); }}
 }
 
-function renderBreadcrumb(){ const bc=document.getElementById('breadcrumb'); const g = state.activeGroup; const p = state.activeProject; if(!g) bc.textContent='Select a group & project'; else bc.textContent = g.name + (p?(' > '+p.name):''); }
+// Upload zone behavior
+const uploadZone = document.getElementById('upload-zone'); const uploadInput = document.getElementById('upload-input'); uploadZone.onclick=()=>uploadInput.click(); uploadInput.onchange=()=>{ showUploadPreview(); };
+uploadZone.addEventListener('dragover', (e)=>{ e.preventDefault(); uploadZone.classList.add('dragover'); }); uploadZone.addEventListener('dragleave', ()=>uploadZone.classList.remove('dragover'));
+uploadZone.addEventListener('drop', async (e)=>{ e.preventDefault(); uploadZone.classList.remove('dragover'); const f = e.dataTransfer.files[0]; if(!f){ toast('No file dropped'); return; } await doUpload(f); });
 
-async function onAddProjectPrompt(group){ const name = prompt('Project name:'); if(!name) return; await api('/api/projects', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name:name, group_ids:[group.id]})}); await loadGroups(); }
+function showUploadPreview(){ const f = uploadInput.files[0]; if(!f) return; toast('Ready to upload: '+f.name, {timeout:3000}); }
 
-async function onSelectProject(p){ state.activeProject = p; renderBreadcrumb(); renderProjectSelector(); await renderDocumentsTable(); }
-
-// Upload
-document.getElementById('upload-btn').onclick = async ()=>{
-  const file = document.getElementById('upload-file').files[0]; const proj = document.getElementById('upload-project').value; if(!file || !proj){ alert('Select file and project'); return; }
-  const fd = new FormData(); fd.append('file', file); fd.append('project_id', proj);
-  const res = await fetch('/api/upload', {method:'POST', body: fd}); if(res.status===200) { alert('Uploaded'); await renderDocumentsTable(); await loadStats(); }
-};
+async function doUpload(file){ if(!state.activeProject){ toast('Select a project first',{timeout:3000}); return; } const fd = new FormData(); fd.append('file', file); fd.append('project_id', state.activeProject.id);
+  const res = await fetch('/api/upload', {method:'POST', body:fd}); if(res.ok){ const data = await res.json(); toast('Upload complete',{timeout:4000}); await renderDocuments(); await api('/api/stats').then(s=>renderStats(s)); } else { toast('Upload failed',{timeout:6000}); } }
 
 // Search
-document.getElementById('search-btn').onclick = async ()=>{
-  const q = document.getElementById('search-q').value; const proj = document.getElementById('search-project').value; if(!q) { alert('Enter query'); return; }
-  const body = {q: q}; if(proj) body.project_id = Number(proj); const res = await api('/api/search', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
-  const out = document.getElementById('search-results'); out.innerHTML=''; (res.results||[]).forEach(r=>{
-    const card = document.createElement('div'); card.className='p-3 bg-slate-800 rounded border border-slate-700';
-    card.innerHTML = `<div class="text-slate-200 font-semibold">${r.filename||r.title||'Result'}</div><div class="text-slate-400 text-sm mt-1">Score: ${r.score||'-'}</div><div class="text-slate-300 text-sm mt-2">${r.content? r.content.substring(0,300): ''}</div><div class="text-slate-400 text-xs mt-2">Source: ${r.project_id||''}</div>`;
-    out.appendChild(card);
-  });
-};
+document.getElementById('search-go').onclick=async ()=>{ const q=document.getElementById('search-input').value.trim(); if(!q){ toast('Enter query'); return; } const proj = document.getElementById('search-project-filter').value; const body={q:q}; if(proj) body.project_id=Number(proj); const res = await api('/api/search', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)}); const out=document.getElementById('search-results'); out.innerHTML=''; if(!res.results || res.results.length===0){ out.innerHTML=`<div class="empty-state"><div style="font-size:16px">No results for "${q}"</div><div style="margin-top:6px;color:var(--text-sec)">Try fewer words or check spelling</div></div>`; return; }
+  res.results.forEach(r=>{ const card=document.createElement('div'); card.className='search-result'; card.innerHTML=`<div style="flex:1"><div style="font-weight:600">${r.filename||r.title}</div><div style="color:var(--text-sec);font-size:13px;margin-top:6px">${(r.content||'').slice(0,300)}</div></div><div style="width:120px"><div style="font-size:12px;color:var(--text-sec)">Score</div><div style="margin-top:6px"><div style="height:8px;background:linear-gradient(90deg, ${scoreColor(r.score||0)} , #f59e0b, #ef4444);border-radius:6px;width:${Math.min(100,Math.round((r.score||0)*100))}%"></div></div><div style="margin-top:8px;color:var(--text-sec);font-size:12px">Source: ${r.project_name||r.project_id||''}</div></div>`; out.appendChild(card); }); }
+
+function scoreColor(s){ if(s>=0.7) return 'var(--success)'; if(s>=0.4) return '#f59e0b'; return 'var(--danger)'; }
 
 // Tabs
-document.querySelectorAll('.tab-btn').forEach(b=>b.onclick=()=>{ document.querySelectorAll('.tab-panel').forEach(p=>p.classList.add('hidden')); document.getElementById('tab-'+b.dataset.tab).classList.remove('hidden'); document.querySelectorAll('.tab-btn').forEach(x=>x.classList.remove('bg-indigo-600')); b.classList.add('bg-indigo-600'); });
-// Activate default
-document.querySelector('.tab-btn[data-tab="documents"]').click();
+document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click', ()=>{ document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active')); t.classList.add('active'); const tab=t.dataset.tab; document.getElementById('documents-view').style.display = tab==='documents'? 'block':'none'; document.getElementById('search-view').style.display = tab==='search'? 'block':'none'; document.getElementById('admin-view').style.display = tab==='admin'? 'block':'none'; }))
 
-// Admin UI
-async function loadAdmin(){ if(!state.isAdmin) return; const users = await api('/api/admin/users'); const ut=document.getElementById('users-table'); ut.innerHTML=''; users.forEach(u=>{
-  const tr = document.createElement('tr'); tr.innerHTML = `<td class="p-3">${u.username}</td><td class="p-3">${(u.groups||[]).map(g=>`<span class=\"px-2 py-1 mr-1 rounded bg-slate-700 text-slate-200\">${g.name}</span>`).join('')}</td><td class="p-3">${u.is_admin? 'Yes':'No'}</td><td class="p-3"><button data-id="${u.id}" class="edit-user text-indigo-300 mr-2">Edit</button><button data-id="${u.id}" class="delete-user text-red-400">Delete</button></td>`;
-  ut.appendChild(tr);
-}); document.querySelectorAll('.delete-user').forEach(b=>b.onclick=async ()=>{ if(!confirm('Delete user?')) return; await api('/api/admin/users/'+b.getAttribute('data-id'), {method:'DELETE'}); await loadAdmin(); }); document.querySelectorAll('.edit-user').forEach(b=>b.onclick=async ()=>{ const id=b.getAttribute('data-id'); openUserModal(id); });
-  renderAdminProjects(); }
+// Admin load
+async function loadAdmin(){ if(!state.isAdmin) return; const users = await api('/api/admin/users'); const ut=document.getElementById('users-table'); ut.innerHTML=''; users.forEach(u=>{ const tr=document.createElement('tr'); tr.innerHTML=`<td style="padding:8px">${u.username}</td><td style="padding:8px">${(u.groups||[]).map(g=>`<span style="background:rgba(255,255,255,0.03);padding:4px;border-radius:6px;margin-right:6px">${g.name}</span>`).join('')}</td><td style="padding:8px">${u.is_admin? 'Yes':'No'}</td><td style="padding:8px"><button class="edit-user">Edit</button> <button class="del-user" style="color:var(--danger)">Delete</button></td>`; ut.appendChild(tr); tr.querySelector('.del-user').onclick=async ()=>{ openConfirm(`Delete user ${u.username}?`, async ()=>{ await api('/api/admin/users/'+u.id, {method:'DELETE'}); toast('User deleted'); await loadAdmin(); }) }; tr.querySelector('.edit-user').onclick=()=>openUserModal(u.id); }); renderAdminGroups(); renderAdminProjects(); }
 
-async function renderAdminGroups(){ const root = document.getElementById('admin-groups'); if(!root) return; root.innerHTML=''; state.groups.forEach(g=>{
-  const row = document.createElement('div'); row.className='flex items-center justify-between bg-slate-700 p-2 rounded'; row.innerHTML = `<div>${g.name}</div><div><button class=\"rename-group text-indigo-300 mr-2\" data-id=\"${g.id}\">Rename</button><button class=\"delete-group text-red-400\" data-id=\"${g.id}\">Delete</button></div>`;
-  root.appendChild(row);
-}); document.querySelectorAll('.delete-group').forEach(b=>b.onclick=async ()=>{ if(!confirm('Delete group?')) return; await api('/api/groups/'+b.getAttribute('data-id'), {method:'DELETE'}); await refresh(); }); document.querySelectorAll('.rename-group').forEach(b=>b.onclick=async ()=>{ const id=b.getAttribute('data-id'); const name=prompt('New name'); if(!name) return; await api('/api/groups', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name})}); await refresh(); }); }
+async function renderAdminGroups(){ const root=document.getElementById('admin-groups'); root.innerHTML=''; state.groups.forEach(g=>{ const row=document.createElement('div'); row.style.display='flex'; row.style.justifyContent='space-between'; row.style.padding='8px'; row.style.alignItems='center'; row.innerHTML=`<div>${g.name}</div><div><button class="rename">Rename</button> <button class="del" style="color:var(--danger)">Delete</button></div>`; root.appendChild(row); row.querySelector('.del').onclick=()=>openConfirm(`Delete group ${g.name}?`, async ()=>{ await api('/api/groups/'+g.id, {method:'DELETE'}); toast('Group deleted'); await refresh(); }); row.querySelector('.rename').onclick=()=>{ const name=prompt('New name', g.name); if(!name) return; api('/api/groups', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name})}).then(()=>{ toast('Renamed'); refresh(); }) } }); }
 
-async function renderAdminProjects(){ const root = document.getElementById('admin-projects'); root.innerHTML=''; const ps = await api('/api/projects'); ps.forEach(p=>{
-  const d = document.createElement('div'); d.className='bg-slate-700 p-2 rounded flex items-center justify-between'; d.innerHTML = `<div>${p.name} <span class=\"text-slate-400 text-xs\">${(p.groups||[]).map(g=>g.name).join(', ')}</span></div><div><button class=\"edit-proj text-indigo-300\" data-id=\"${p.id}\">Edit</button></div>`;
-  root.appendChild(d);
-}); document.querySelectorAll('.edit-proj').forEach(b=>b.onclick=async ()=>{ const id=b.getAttribute('data-id'); openProjectModal(id); }); }
+async function renderAdminProjects(){ const root=document.getElementById('admin-projects'); root.innerHTML=''; const ps = await api('/api/projects'); ps.forEach(p=>{ const d=document.createElement('div'); d.style.padding='8px'; d.innerHTML=`<div style="display:flex;justify-content:space-between"><div>${p.name} <span style="color:var(--text-sec)">${(p.groups||[]).map(g=>g.name).join(', ')}</span></div><div><button onclick="openProjectModal(${p.id})">Edit</button></div></div>`; root.appendChild(d); }); }
 
-// User modal
-function openUserModal(id){ const modal = document.createElement('div'); modal.className='fixed inset-0 modal-backdrop flex items-center justify-center'; modal.innerHTML = `<div class=\"bg-slate-900 p-6 rounded w-96\"><h3 class=\"text-lg mb-2\">${id? 'Edit':'New'} User</h3><div id=\"user-modal-form\"></div><div class=\"mt-4 flex justify-end space-x-2\"><button id=\"user-save\" class=\"px-3 py-2 bg-indigo-600 rounded\">Save</button><button id=\"user-cancel\" class=\"px-3 py-2 bg-slate-700 rounded\">Cancel</button></div></div>`;
-  document.getElementById('modal-root').appendChild(modal);
-  document.getElementById('user-cancel').onclick=()=>modal.remove();
-  (async ()=>{
-    const groups = state.groups; let user=null; if(id) user = (await api('/api/admin/users')).find(u=>u.id==id);
-    const form = document.getElementById('user-modal-form'); form.innerHTML = `<div class=\"mb-2\"><label class=\"block text-sm\">Username</label><input id=\"mu-username\" class=\"w-full p-2 bg-slate-800 rounded\" value=\"${user?user.username:''}\"></div><div class=\"mb-2\"><label class=\"block text-sm\">Password${id? ' (leave blank to keep)': ''}</label><input id=\"mu-password\" type=\"password\" class=\"w-full p-2 bg-slate-800 rounded\"></div><div class=\"mb-2\"><label class=\"block text-sm\">Groups</label><div>${groups.map(g=>`<label class=\\"mr-2 text-sm\\"><input class=\\"group-chk\\" type=\\"checkbox\\" value=\\"${g.id}\\"> ${g.name}</label>`).join('')}</div></div><div class=\"mb-2\"><label><input id=\"mu-admin\" type=\"checkbox\"/> Is admin</label></div>`;
-    if(user){ user.groups.forEach(gg=>{ const c = Array.from(form.querySelectorAll('.group-chk')).find(x=>x.value==gg.id); if(c) c.checked=true; document.getElementById('mu-admin').checked = user.is_admin; }) }
-    document.getElementById('user-save').onclick=async ()=>{
-      const payload = {username: document.getElementById('mu-username').value, password: document.getElementById('mu-password').value || undefined, is_admin: document.getElementById('mu-admin').checked, group_ids: Array.from(form.querySelectorAll('.group-chk')).filter(x=>x.checked).map(x=>Number(x.value)) };
-      if(id){ await api('/api/admin/users/'+id, {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)}); } else { await api('/api/admin/users', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)}); }
-      modal.remove(); await loadAdmin();
-    }
-  })();
-}
+// Modals & confirm
+function openConfirm(msg, cb){ const m=document.createElement('div'); m.style.position='fixed'; m.style.inset='0'; m.style.display='flex'; m.style.alignItems='center'; m.style.justifyContent='center'; m.style.background='rgba(2,6,23,0.6)'; const card=document.createElement('div'); card.style.background='var(--surface-el)'; card.style.padding='18px'; card.style.borderRadius='10px'; card.innerHTML=`<div style="font-weight:600;margin-bottom:8px">${msg}</div><div style="display:flex;gap:8px;justify-content:flex-end"><button id="c-cancel">Cancel</button><button id="c-confirm" style="background:var(--danger);color:#fff;padding:6px 10px;border-radius:6px">Delete</button></div>`; m.appendChild(card); document.body.appendChild(m); m.querySelector('#c-cancel').onclick=()=>m.remove(); m.querySelector('#c-confirm').onclick=async ()=>{ await cb(); m.remove(); }; }
 
-function openProjectModal(id){ const modal = document.createElement('div'); modal.className='fixed inset-0 modal-backdrop flex items-center justify-center'; modal.innerHTML = `<div class=\"bg-slate-900 p-6 rounded w-96\"><h3 class=\"text-lg mb-2\">Edit Project</h3><div id=\"proj-modal-form\"></div><div class=\"mt-4 flex justify-end space-x-2\"><button id=\"proj-save\" class=\"px-3 py-2 bg-indigo-600 rounded\">Save</button><button id=\"proj-cancel\" class=\"px-3 py-2 bg-slate-700 rounded\">Cancel</button></div></div>`;
-  document.getElementById('modal-root').appendChild(modal);
-  document.getElementById('proj-cancel').onclick=()=>modal.remove();
-  (async ()=>{ const groups = state.groups; const p = (await api('/api/projects')).find(x=>x.id==id);
-    const form = document.getElementById('proj-modal-form'); form.innerHTML = `<div class=\"mb-2\"><label class=\"block text-sm\">Name</label><input id=\"mp-name\" class=\"w-full p-2 bg-slate-800 rounded\" value=\"${p.name}\"></div><div class=\"mb-2\"><label class=\"block text-sm\">Groups</label><div>${groups.map(g=>`<label class=\\"mr-2 text-sm\\"><input class=\\"proj-group-chk\\" type=\\"checkbox\\" value=\\"${g.id}\\"> ${g.name}</label>`).join('')}</div></div>`;
-    p.groups.forEach(g=>{ const c = Array.from(form.querySelectorAll('.proj-group-chk')).find(x=>x.value==g.id); if(c) c.checked=true; });
-    document.getElementById('proj-save').onclick=async ()=>{ const payload={group_ids: Array.from(form.querySelectorAll('.proj-group-chk')).filter(x=>x.checked).map(x=>Number(x.value))}; await api('/api/projects/'+id+'/groups', {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)}); modal.remove(); await refresh(); }
-  })(); }
+function openNewGroupModal(){ const name=prompt('Group name'); if(!name) return; api('/api/groups', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name})}).then(async ()=>{ toast('Group created'); await refresh(); }); }
+function openNewProjectModal(group){ const name=prompt('Project name'); if(!name) return; api('/api/projects', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name, group_ids:[group.id]})}).then(async ()=>{ toast('Project created'); // optimistic reload
+  state.projectsByGroup[group.id]=null; await toggleGroup(group.id,true); }); }
+function openUserModal(id){ /* simplified modal for admin user create/edit */ const m=document.createElement('div'); m.style.position='fixed'; m.style.inset='0'; m.style.display='flex'; m.style.alignItems='center'; m.style.justifyContent='center'; m.style.background='rgba(2,6,23,0.6)'; const card=document.createElement('div'); card.style.background='var(--surface-el)'; card.style.padding='18px'; card.style.borderRadius='10px'; card.innerHTML=`<div style="font-weight:600;margin-bottom:8px">User</div><div style="display:flex;flex-direction:column;gap:8px"><input id="u-name" placeholder="Username"/><input id="u-pass" placeholder="Password"/></div><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button id="u-c">Cancel</button><button id="u-s" style="background:var(--accent);color:#fff;padding:6px 10px;border-radius:6px">Save</button></div>`; m.appendChild(card); document.body.appendChild(m); m.querySelector('#u-c').onclick=()=>m.remove(); m.querySelector('#u-s').onclick=async ()=>{ const name=m.querySelector('#u-name').value; const pass=m.querySelector('#u-pass').value; if(!name||!pass){ alert('username+password required'); return;} await api('/api/admin/users', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({username:name,password:pass,group_ids:[]})}); toast('User created'); m.remove(); await loadAdmin(); } }
 
-async function refresh(){ await loadStats(); await loadGroups(); await loadAdmin(); renderProjectSelector(); renderBreadcrumb(); if(state.activeProject) await renderDocumentsTable(); }
+// Refresh helpers
+async function refresh(){ const stats = await api('/api/stats'); renderStats(stats); const groups = await api('/api/groups'); state.groups = groups; renderSidebar(); await loadAdmin(); }
 
-async function bootstrap(){ await loadMe(); await loadStats(); await loadGroups(); // preload projects user can see
-  // attach events
-  document.getElementById('add-group-btn').onclick=async ()=>{ const name = prompt('Group name:'); if(!name) return; await api('/api/groups', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name})}); await refresh(); };
-  document.getElementById('new-user-btn').onclick=()=>openUserModal(null);
-  // click first group if present
-  if(state.groups.length){ onSelectGroup(state.groups[0]); }
-  await loadAdmin();
-}
-
-bootstrap();
+// Start
+initialLoad();
 </script>
 </body>
 </html>
 '''
+
 
 
 LOGIN_PLACEHOLDER = """<!DOCTYPE html>
@@ -428,21 +467,13 @@ def list_groups(request: Request):
         cur.execute('SELECT g.id, g.name, COALESCE(pct.count,0) AS project_count, COALESCE(uct.count,0) AS user_count FROM rag_groups g LEFT JOIN (SELECT group_id, COUNT(*) FROM rag_project_groups GROUP BY group_id) pct ON pct.group_id=g.id LEFT JOIN (SELECT group_id, COUNT(*) FROM rag_user_groups GROUP BY group_id) uct ON uct.group_id=g.id ORDER BY g.name')
         groups = cur.fetchall()
     conn.close()
-    return JSONResponse([dict(g) for g in groups])
+    return JSONResponse(serial([dict(g) for g in groups]))
 
 @app.post('/api/groups')
-def create_group(request: Request):
+async def create_group(request: Request):
     user = require_auth(request)
-    # Any authenticated user can create group
-    data = request.json() if hasattr(request, 'json') else None
-    # FastAPI Request body easier via Form/Body but keep simple
-    try:
-        payload = request.json()
-    except:
-        payload = None
-    if not payload:
-        raise HTTPException(status_code=400, detail='Invalid body')
-    name = payload.get('name')
+    payload = await request.json()
+    name = payload.get('name', '').strip()
     if not name:
         raise HTTPException(status_code=400, detail='name required')
     conn = get_conn()
@@ -498,16 +529,10 @@ def list_projects(request: Request, group_id: Optional[int] = None):
     return JSONResponse([p for p in projects])
 
 @app.post('/api/projects')
-def create_project(request: Request):
+async def create_project(request: Request):
     user = require_auth(request)
-    payload = request.json() if hasattr(request, 'json') else None
-    try:
-        payload = request.json()
-    except:
-        payload = None
-    if not payload:
-        raise HTTPException(status_code=400, detail='Invalid body')
-    name = payload.get('name')
+    payload = await request.json()
+    name = payload.get('name', '').strip()
     group_ids = payload.get('group_ids', [])
     if not name:
         raise HTTPException(status_code=400, detail='name required')
@@ -523,19 +548,12 @@ def create_project(request: Request):
     return JSONResponse({'id': pid, 'name': proj[1]})
 
 @app.put('/api/projects/{project_id}/groups')
-def update_project_groups(project_id: int, request: Request):
+async def update_project_groups(project_id: int, request: Request):
     user = require_auth(request)
-    payload = request.json() if hasattr(request, 'json') else None
-    try:
-        payload = request.json()
-    except:
-        payload = None
-    if payload is None:
-        raise HTTPException(status_code=400, detail='Invalid body')
+    payload = await request.json()
     group_ids = payload.get('group_ids', [])
     conn = get_conn()
     cur = conn.cursor()
-    # replace assignments
     cur.execute('DELETE FROM rag_project_groups WHERE project_id=%s', (project_id,))
     for gid in group_ids:
         cur.execute('INSERT INTO rag_project_groups (project_id, group_id) VALUES (%s,%s) ON CONFLICT DO NOTHING', (project_id, gid))
@@ -564,22 +582,37 @@ def list_documents(project_id: Optional[int] = None):
         cur.execute('SELECT * FROM rag_documents ORDER BY indexed_at DESC NULLS LAST')
     docs = cur.fetchall()
     conn.close()
-    return JSONResponse([dict(d) for d in docs])
+    return JSONResponse(serial([dict(d) for d in docs]))
 
 @app.post('/api/upload')
 def upload_file(request: Request, file: UploadFile = File(...), project_id: int = Form(...)):
-    # save file to uploads and create rag_documents entry
-    uploads_dir = os.path.join(BASE_DIR, 'uploads')
-    os.makedirs(uploads_dir, exist_ok=True)
-    dest = os.path.join(uploads_dir, file.filename)
-    with open(dest, 'wb') as f:
-        f.write(file.file.read())
+    user = require_auth(request)
+    # Save to /mnt/data_disk/data/rag-docs/originals/
+    import uuid, mimetypes
+    doc_id = str(uuid.uuid4())
+    ext = os.path.splitext(file.filename)[1]
+    stored_path = f"/mnt/data_disk/data/rag-docs/originals/{doc_id}{ext}"
+    os.makedirs(os.path.dirname(stored_path), exist_ok=True)
+    content = file.file.read()
+    with open(stored_path, 'wb') as f:
+        f.write(content)
+    mime_type = file.content_type or mimetypes.guess_type(file.filename)[0] or 'application/octet-stream'
     conn = get_conn()
     cur = conn.cursor()
-    cur.execute('INSERT INTO rag_documents (filename, project_id, chunk_count, indexed_at) VALUES (%s,%s,%s,now()) RETURNING doc_id', (file.filename, project_id, 0))
-    doc_id = cur.fetchone()[0]
+    cur.execute(
+        'INSERT INTO rag_documents (doc_id, filename, mime_type, stored_path, project_id, chunk_count) VALUES (%s,%s,%s,%s,%s,%s)',
+        (doc_id, file.filename, mime_type, stored_path, project_id, 0)
+    )
     conn.commit()
     conn.close()
+    # Kick off indexing via agent.py in background
+    import subprocess, threading
+    def index_bg():
+        subprocess.run([
+            'python3', '/home/andrei/.openclaw/workspace/skills/rag-service/agent.py',
+            'index', '--file', stored_path, '--doc-id', doc_id
+        ], capture_output=True)
+    threading.Thread(target=index_bg, daemon=True).start()
     return JSONResponse({'doc_id': doc_id, 'filename': file.filename})
 
 @app.delete('/api/documents/{doc_id}')
@@ -620,23 +653,18 @@ def list_users(request: Request):
         cur.execute('SELECT g.id, g.name FROM rag_groups g JOIN rag_user_groups rug ON rug.group_id=g.id WHERE rug.user_id=%s', (u['id'],))
         u['groups'] = cur.fetchall()
     conn.close()
-    return JSONResponse([dict(u) for u in users])
+    return JSONResponse(serial([dict(u) for u in users]))
 
 @app.post('/api/admin/users')
-def create_user(request: Request):
+async def create_user(request: Request):
     require_admin(request)
-    try:
-        payload = request.json()
-    except:
-        payload = None
-    if not payload:
-        raise HTTPException(status_code=400)
-    username = payload.get('username')
-    password = payload.get('password')
+    payload = await request.json()
+    username = payload.get('username', '').strip()
+    password = payload.get('password', '')
     is_admin = bool(payload.get('is_admin', False))
     group_ids = payload.get('group_ids', [])
     if not username or not password:
-        raise HTTPException(status_code=400)
+        raise HTTPException(status_code=400, detail='username and password required')
     pw_hash = bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
     conn = get_conn()
     cur = conn.cursor()
@@ -649,14 +677,9 @@ def create_user(request: Request):
     return JSONResponse({'id': uid, 'username': username})
 
 @app.put('/api/admin/users/{user_id}')
-def update_user(user_id: int, request: Request):
+async def update_user(user_id: int, request: Request):
     require_admin(request)
-    try:
-        payload = request.json()
-    except:
-        payload = None
-    if payload is None:
-        raise HTTPException(status_code=400)
+    payload = await request.json()
     username = payload.get('username')
     password = payload.get('password')
     is_admin = payload.get('is_admin')
@@ -703,21 +726,23 @@ def stats():
     return JSONResponse({'groups': groups, 'projects': projects, 'documents': docs})
 
 @app.post('/api/search')
-def search(request: Request):
+async def search(request: Request):
     try:
-        payload = request.json()
+        payload = await request.json()
     except:
-        payload = None
-    q = payload.get('q') if payload else None
-    if not q:
+        payload = {}
+    query = payload.get('query') or payload.get('q', '')
+    top_k = payload.get('top_k', 10)
+    project_id = payload.get('project_id')
+    if not query:
         return JSONResponse({'results': []})
-    # Placeholder: search by filename
-    conn = get_conn()
-    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-    cur.execute("SELECT * FROM rag_documents WHERE filename ILIKE %s", (f'%{q}%',))
-    res = cur.fetchall()
-    conn.close()
-    return JSONResponse({'results': [dict(r) for r in res]})
+    try:
+        resp = requests.post('http://127.0.0.1:8000/documents/search',
+                             json={'query': query, 'top_k': top_k}, timeout=10)
+        results = resp.json().get('results', [])
+    except Exception as e:
+        results = []
+    return JSONResponse({'results': results})
 
 # Run as module with uvicorn
 if __name__ == '__main__':
