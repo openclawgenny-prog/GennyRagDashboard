@@ -77,19 +77,41 @@ Original task:
 [original task here]
 ```
 
-**Maximum 2 re-spawn attempts** for stalls before the main agent does the edit directly.
+**Maximum 2 re-spawn attempts** for stalls → then escalate to **Lead Developer** (`lead-developer`).
+
+## When to Escalate to Lead Developer
+
+Spawn `lead-developer` (stronger model: `gpt-5.1-codex-max`) when:
+- Coder stalled **twice** (planned instead of executed)
+- Coder produced fundamentally wrong output (fake DB, wrong schema, wrong approach)
+- A bug survived **2 full coder→tester cycles**
+- Task involves complex DB migration, multi-service integration, or tricky JS/async patterns
+
+**Lead Developer escalation:**
+```python
+sessions_spawn(
+    agentId="lead-developer",
+    runtime="subagent",
+    mode="run",
+    label="<project>-lead-<issue>",
+    task="You are Lead Developer for <PROJECT>.\n\nProblem: <what failed>\nStall output: <what coder returned>\nFix needed: <specific issue>\n\n<full context: files, schema, constraints>\n\nDeliver: fix + restart + verify + git commit.\nReport: what fixed, commit hash."
+)
+```
+
+After Lead Developer resolves the hard part, resume with regular coder for remaining routine work.
 
 ---
 
 ## Team Roster
 
-| Role | agentId | When to use |
-|---|---|---|
-| Solution Architect | `solution-architect` | System design, DB schema, API specs, UX specs |
-| Coding Engineer | `coding-engineer` | ALL code changes — never skip this |
-| Git Master | `git-master` | PRs, complex merges, CI/CD |
-| Tester | `tester-debugger` | Browser QA (agent-browser), API tests, bug reports |
-| Sysadmin | `sysadmin` | Docker, server ops, monitoring |
+| Role | agentId | Model | When to use |
+|---|---|---|---|
+| Solution Architect | `solution-architect` | gemini-3-pro-preview | System design, DB schema, API specs, UX specs |
+| Coding Engineer | `coding-engineer` | gpt-5.1-codex | ALL code changes — first choice implementer |
+| **Lead Developer** | `lead-developer` | **gpt-5.1-codex-max** | **Stalls, hard bugs, architecture-level fixes, expert review** |
+| Git Master | `git-master` | gpt-4.1 | PRs, complex merges, CI/CD |
+| Tester | `tester-debugger` | claude-haiku-4.5 | Browser QA (agent-browser), API tests, bug reports |
+| Sysadmin | `sysadmin` | claude-haiku-4.5 | Docker, server ops, monitoring |
 
 ---
 
