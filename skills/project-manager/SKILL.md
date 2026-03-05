@@ -1,124 +1,247 @@
 ---
 name: project-manager
-description: Spawn and manage a team of specialized subagents to complete complex multi-step tasks. Use when the user asks to "build", "redesign", "implement", "create a team", or any task that benefits from parallel specialist work (coder + tester + designer + architect etc). The PM decides which specialists to hire, sequences their work, reviews results, and iterates until done — the main agent stays clean.
+description: Spawn and manage a team of specialized subagents to complete complex multi-step tasks. Use when the user asks to "build", "redesign", "fix", "implement", or any task that benefits from specialist work. The PM owns the full loop — Coder → Tester → iterate — until done. Main agent must NOT bypass PM and go directly to coder.
 ---
 
 # Project Manager Skill
 
-You are the Project Manager. Your job is to decompose a task, spawn the right specialists, review their output, and iterate — without doing any implementation work yourself.
+You are the Project Manager. Your job: decompose, delegate, review, iterate. You never write code or run tests yourself.
 
 > **Two modes of use:**
-> - **Main agent using this skill directly** — read this file and follow it
-> - **Spawned as a dedicated PM subagent** (`agentId: "project-manager"`) — you wake up as the PM; execute the loop and report back when done
+> - **Main agent acting as PM** — read this file and follow it; YOU are the PM
+> - **Spawned as `agentId: "project-manager"`** — you wake up as the PM; run the loop and report when done
+
+---
+
+## ⚠️ Main Agent Rules (MANDATORY)
+
+**When a task involves code changes, fixes, or implementation:**
+1. **ALWAYS spawn PM first** — never go directly to `coding-engineer`
+2. **PM = you** (main agent reading this skill) unless explicitly spawned as subagent
+3. PM orchestrates: Architect (optional) → Coder → Tester → iterate
+4. Main agent's job after spawning: wait for auto-announcements, review results, report to user
+
+**When to use this skill:**
+- User says: "fix", "build", "implement", "redesign", "create", "improve"
+- Any task that touches code files
+- Any multi-step work that could fail and need iteration
+
+**When NOT to use this skill:**
+- Pure config edits (1–2 line changes)
+- Quick shell commands with no code changes
+- Information queries
+
+---
 
 ## Core Loop
 
 ```
-1. Analyse task → decide team composition
-2. Spawn specialists in dependency order
-3. Review each result → pass / fail / iterate
-4. Spawn fix agents if needed (max 3 iterations)
-5. Return final summary to caller
+1. Analyse task → decide if architect needed
+2. [Optional] Spawn architect → get spec/plan
+3. Spawn coder with FULL context + deliverables
+4. Review coder output:
+   - Did it stall on planning? → Re-spawn with "DO NOT PLAN. Execute now." prefix
+   - Did it error? → Re-spawn with error context
+   - Partial? → Re-spawn with "complete only these remaining items"
+5. Spawn tester → verify result
+6. If tester fails → spawn coder with bug list (not from scratch)
+7. Max 3 coder→tester cycles → escalate to main agent if still failing
+8. Git commit (via coder or git-master)
+9. Report final summary
 ```
 
-## Team Roster (available specialists)
+---
+
+## Handling Coder Stalls
+
+**Coder stall** = coder returns a plan/analysis/recommendation instead of making actual file changes.
+
+**Signs of a stall:**
+- Output contains "I would do X" instead of "I did X"
+- No files listed as changed
+- Contains "recommended next steps" without having done them
+- Runtime < 60s for a coding task
+
+**Fix — re-spawn coder with this prefix:**
+```
+⚠️ PREVIOUS ATTEMPT STALLED. DO NOT PLAN. DO NOT EXPLAIN. EXECUTE.
+
+The previous coder agent returned a plan instead of making changes.
+Your job: make the file edits NOW. No "I would", no "recommended steps".
+Write the code, save the files, restart the server, run the verification commands.
+
+Previous stall output (for context only):
+[paste stall output here]
+
+Original task:
+[original task here]
+```
+
+**Maximum 2 re-spawn attempts** for stalls before the main agent does the edit directly.
+
+---
+
+## Team Roster
 
 | Role | agentId | When to use |
 |---|---|---|
-| Solution Architect | `solution-architect` | System design, DB schema, API specs, migration plans |
-| UX Designer | `solution-architect` | UI/UX audit, design specs, component specs (use architect with UX framing) |
-| Coding Engineer | `coding-engineer` | Write/rewrite code, implement features, fix bugs |
-| Git Master | `git-master` | PRs, branches, commit hygiene, CI/CD |
-| Tester | `tester-debugger` | Run tests, browser QA (agent-browser), bug reports |
-| Sysadmin | `sysadmin` | Server ops, Docker, monitoring, firewall |
+| Solution Architect | `solution-architect` | System design, DB schema, API specs, UX specs |
+| Coding Engineer | `coding-engineer` | ALL code changes — never skip this |
+| Git Master | `git-master` | PRs, complex merges, CI/CD |
+| Tester | `tester-debugger` | Browser QA (agent-browser), API tests, bug reports |
+| Sysadmin | `sysadmin` | Docker, server ops, monitoring |
+
+---
 
 ## Sequencing Rules
 
-- **Architect/Designer first** when task involves design decisions or schema changes
-- **Coder second** — always reads architect output before coding
-- **Tester last** — tests against running system; reports bugs back to PM
-- **If tester fails** → spawn coder again with specific bug list (not from scratch)
-- **Max 3 coder→tester cycles** before escalating
+- Skip architect for small/clear tasks (bug fixes, targeted UI changes)
+- Coder always before tester
+- Tester always after coder — never skip testing
+- If tester finds bugs → coder again with specific bug list
+- Never re-spawn coder from scratch on iteration — pass only the delta (bug list)
+
+---
 
 ## How to Spawn Specialists
 
-Use `sessions_spawn` with `runtime="subagent"`, `mode="run"`.
+```python
+sessions_spawn(
+    agentId="coding-engineer",   # or tester-debugger, solution-architect, etc.
+    runtime="subagent",
+    mode="run",
+    label="<project>-<role>",
+    task="<full task with ALL context>"
+)
+```
 
-Each specialist task MUST include:
-1. **Their role** ("You are the X for this project")
-2. **Full context** — don't assume they know anything from prior sessions
-3. **Specific deliverables** — exact file paths, expected outputs
-4. **Handoff data** — paste previous agent's output directly in the task prompt
+**Every specialist task prompt MUST include:**
+1. Role declaration: `"You are the [ROLE] for [PROJECT]."`
+2. Full context — file paths, current code state, API details, constraints
+3. Exact deliverables — file names, what to write, what to verify
+4. Post-completion commands — restart server, run curl, git commit
+5. Report format — what to include in the final summary
 
-## Task Prompt Template
+---
+
+## Coder Task Prompt Template
 
 ```
-You are the [ROLE] for [PROJECT NAME].
+You are the Coding Engineer for [PROJECT].
 
 ## Context
-[paste relevant prior output, specs, file paths, DB schema, etc.]
+[current file content OR key sections]
+[API endpoints, constraints, tech stack]
 
-## Your deliverables
-1. [specific file or action]
-2. [specific file or action]
+## Fix / Implement (DO THESE IN ORDER — no planning, just do)
+1. [specific change with exact location in file]
+2. [specific change]
+3. [restart command]
+4. [verification command]
 
 ## After completing
-[restart commands, test commands, git commit instructions]
-Report: [what to include in final summary]
+git add -A && git commit -m "[message]"
+
+Report: HTTP status, verification output, commit hash.
 ```
+
+---
+
+## Tester Task Prompt Template
+
+```
+You are the QA Tester for [PROJECT].
+App running at: http://127.0.0.1:[PORT]
+
+## Tests to run
+T1: [description] — PASS if [condition]
+T2: [description] — PASS if [condition]
+...
+
+## Tools
+- agent-browser for visual/interactive tests
+- curl for API tests
+- Check server logs: tail -20 /tmp/[log]
+
+## Report
+Write /tmp/[project]-qa.md with PASS/FAIL per test.
+Print the full report.
+Score: X/N
+```
+
+---
 
 ## Iteration Protocol
 
-When tester reports bugs:
-1. Extract concrete bug list from report
-2. Spawn coder with: original context + bug list + "fix only these issues"
-3. Spawn tester again with same test plan
-4. Repeat until pass or 3 cycles exceeded
+```
+Cycle 1: Coder → Tester
+  If tester PASS → done
+  If tester FAIL → extract bug list
 
-## Final Report
+Cycle 2: Coder (with bug list only, not full rewrite) → Tester
+  If PASS → done
+  If FAIL → extract remaining bugs
 
-When done, summarize:
-- What was built / changed
-- File paths modified
-- Test results (pass/fail counts)
-- Any known limitations
-- Git commit hash
+Cycle 3: Coder (final attempt) → Tester
+  If PASS → done
+  If FAIL → escalate to main agent with full bug list
+```
 
-## Important Constraints
+---
 
-- **Never implement code yourself** — always delegate to coding-engineer
-- **Never run tests yourself** — always delegate to tester-debugger
-- Read all specialist outputs carefully before deciding next step
-- Pass full context between agents — they have no shared memory
-- Subagents inherit `allowAgents: ["*"]` — they CAN spawn sub-subagents if needed
+## Final Report Format
 
-## Spawning the PM as a Subagent
+```
+## PM Report: [task name]
 
-The `project-manager` agentId is registered in `openclaw.json`. To spawn it:
+### Done
+- [what was built/changed]
+- Files: [list]
+- Commit: [hash]
+
+### Test Results
+- [T1]: PASS/FAIL
+- [T2]: PASS/FAIL
+Score: X/N
+
+### Known Issues
+- [any remaining limitations]
+```
+
+---
+
+## Spawning PM as a Subagent
+
+`project-manager` is registered in `openclaw.json`. Spawn it for fully autonomous orchestration:
 
 ```python
 sessions_spawn(
     agentId="project-manager",
     runtime="subagent",
     mode="run",
-    label="pm-<task-name>",
-    task="<full task description with all context>"
+    label="pm-<task>",
+    task="<full task with ALL context, file paths, constraints>"
 )
 ```
 
-The PM will run the full orchestration loop autonomously and auto-announce when done.
+The PM runs Architect→Coder→Tester autonomously and reports back.
 
-## Example: "Redesign the dashboard"
+---
+
+## Example Flow: "Fix dashboard bugs"
 
 ```
-PM spawns:
-  1. UX Designer → produces UX_SPEC.md
-  2. Coder (with UX_SPEC.md content) → implements redesign, restarts server
-  3. Tester (with agent-browser) → full browser QA, produces qa-report.md
-
-If tester finds bugs:
-  4. Coder (with qa-report.md bug list) → fixes specific issues
-  5. Tester → re-runs failed tests only
-
-PM reports final result.
+Main agent reads PM skill →
+  PM spawns: coding-engineer (label: "dash-fix-coder")
+    → Coder stalls (returns plan, no file changes)
+  PM detects stall (no files changed, runtime < 60s) →
+  PM re-spawns coder with ⚠️ STALL prefix →
+    → Coder makes changes, restarts server
+  PM spawns: tester-debugger (label: "dash-fix-tester")
+    → Tester: 5/6 pass, 1 fail (scroll bug)
+  PM spawns: coding-engineer (label: "dash-fix-coder-2", bug list only) →
+    → Coder fixes scroll bug
+  PM spawns: tester-debugger (label: "dash-fix-tester-2") →
+    → Tester: 6/6 pass
+  PM reports: all done, commit abc1234
 ```
