@@ -205,14 +205,26 @@ T2: [action] — PASS if [condition]
 ...
 
 ## Tools
-- agent-browser for visual/interactive tests
-- curl for API tests
+- **agent-browser REQUIRED for any frontend-visible test** (UI elements, DOM state, visual changes)
+- curl for pure API/backend tests only
 - tail -20 /tmp/[log] for error context
 
 ## Report
 Write /tmp/[project]-qa.md — PASS/FAIL per test + details on failures.
+For each frontend test: include agent-browser screenshot or DOM evidence.
 Print full report. Score: X/N.
 ```
+
+---
+
+## ⚠️ PM Test Validation Rules
+
+Before accepting a tester report as PASS:
+
+1. **Frontend tests must have browser evidence** — if a test involves a UI element (button, pane, chip, drag-drop, detail view), it MUST be verified with agent-browser, not curl. A curl 200 is NOT sufficient proof that UI works.
+2. **Spot-check the methodology** — if tester returns 10/10 in under 2 minutes, be suspicious. Ask: did they open the browser? Did they actually see the UI change?
+3. **Re-run failed frontend tests yourself** — use agent-browser to screenshot the app and verify the UI state matches the expected outcome.
+4. **Backend-only pass ≠ feature complete** — if a task has both backend + frontend components, both must be verified. A working API endpoint with no UI wiring is NOT done.
 
 ---
 
