@@ -5,8 +5,8 @@ tags: [spawnable, architecture, devops, planning]
 
 # Model Configuration
 model:
-  primary: github-copilot/gpt-4o
-  fallback: github-copilot/gemini-2.5-pro
+  primary: github-copilot/claude-sonnet-4.6
+  fallback: github-copilot/gemini-3-pro-preview
 
 # Agent Parameters
 maxConcurrent: 1

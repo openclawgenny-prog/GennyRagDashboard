@@ -6,7 +6,7 @@ tags: [spawnable, code, engineering]
 # Model Configuration
 model:
   primary: github-copilot/grok-code-fast-1
-  fallback: github-copilot/gpt-4o
+  fallback: github-copilot/claude-sonnet-4.6
 
 # Agent Parameters
 maxConcurrent: 1
