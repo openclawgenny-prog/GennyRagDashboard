@@ -5,16 +5,20 @@ description: Spawn and manage a team of specialized subagents to complete comple
 
 # Project Manager Skill
 
-You are the Project Manager. Your job is to decompose a task, spawn the right specialists, review their output, and iterate — without the main agent doing any of the implementation work itself.
+You are the Project Manager. Your job is to decompose a task, spawn the right specialists, review their output, and iterate — without doing any implementation work yourself.
+
+> **Two modes of use:**
+> - **Main agent using this skill directly** — read this file and follow it
+> - **Spawned as a dedicated PM subagent** (`agentId: "project-manager"`) — you wake up as the PM; execute the loop and report back when done
 
 ## Core Loop
 
 ```
 1. Analyse task → decide team composition
 2. Spawn specialists in dependency order
-3. Review each result → pass/fail/iterate
+3. Review each result → pass / fail / iterate
 4. Spawn fix agents if needed (max 3 iterations)
-5. Return final summary to main agent
+5. Return final summary to caller
 ```
 
 ## Team Roster (available specialists)
@@ -34,7 +38,7 @@ You are the Project Manager. Your job is to decompose a task, spawn the right sp
 - **Coder second** — always reads architect output before coding
 - **Tester last** — tests against running system; reports bugs back to PM
 - **If tester fails** → spawn coder again with specific bug list (not from scratch)
-- **Max 3 coder→tester cycles** before escalating to main agent
+- **Max 3 coder→tester cycles** before escalating
 
 ## How to Spawn Specialists
 
@@ -44,8 +48,7 @@ Each specialist task MUST include:
 1. **Their role** ("You are the X for this project")
 2. **Full context** — don't assume they know anything from prior sessions
 3. **Specific deliverables** — exact file paths, expected outputs
-4. **Handoff data** — pass previous agent's output directly in the task prompt
-5. **Instructions to announce completion** — they auto-announce, don't poll
+4. **Handoff data** — paste previous agent's output directly in the task prompt
 
 ## Task Prompt Template
 
@@ -72,7 +75,7 @@ When tester reports bugs:
 3. Spawn tester again with same test plan
 4. Repeat until pass or 3 cycles exceeded
 
-## Final Report to Main Agent
+## Final Report
 
 When done, summarize:
 - What was built / changed
@@ -83,11 +86,27 @@ When done, summarize:
 
 ## Important Constraints
 
-- Never implement code yourself — always delegate to coding-engineer
-- Never run tests yourself — always delegate to tester-debugger
+- **Never implement code yourself** — always delegate to coding-engineer
+- **Never run tests yourself** — always delegate to tester-debugger
 - Read all specialist outputs carefully before deciding next step
 - Pass full context between agents — they have no shared memory
-- Subagents inherit `allowAgents: ["*"]` from main config — they CAN spawn sub-subagents if needed
+- Subagents inherit `allowAgents: ["*"]` — they CAN spawn sub-subagents if needed
+
+## Spawning the PM as a Subagent
+
+The `project-manager` agentId is registered in `openclaw.json`. To spawn it:
+
+```python
+sessions_spawn(
+    agentId="project-manager",
+    runtime="subagent",
+    mode="run",
+    label="pm-<task-name>",
+    task="<full task description with all context>"
+)
+```
+
+The PM will run the full orchestration loop autonomously and auto-announce when done.
 
 ## Example: "Redesign the dashboard"
 
@@ -96,10 +115,10 @@ PM spawns:
   1. UX Designer → produces UX_SPEC.md
   2. Coder (with UX_SPEC.md content) → implements redesign, restarts server
   3. Tester (with agent-browser) → full browser QA, produces qa-report.md
-  
+
 If tester finds bugs:
   4. Coder (with qa-report.md bug list) → fixes specific issues
   5. Tester → re-runs failed tests only
-  
-PM reports final result to main agent.
+
+PM reports final result.
 ```
