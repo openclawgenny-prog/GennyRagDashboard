@@ -19,6 +19,13 @@
 - agent-browser (0.16.3) — headless Chromium, ~/.openclaw/skills/agent-browser/
 - agentmail (0.2.23) — email send/receive, ~/.openclaw/skills/agentmail/
 
+## Delegation Architecture (IMPORTANT)
+- **"Fix with team" / any coding task** → spawn `project-manager` first (agentId: "project-manager")
+- PM orchestrates: Architect (opt) → coding-engineer → tester-debugger → iterate → lead-developer on escalation
+- **Main agent must NEVER bypass PM and go directly to coding-engineer**
+- Skill: `~/.openclaw/workspace/skills/project-manager/SKILL.md` — read it before acting as PM
+- Decided: 2026-03-05 based on user feedback that PM was not being used
+
 ## Behaviors & Preferences
 ### Morning Greeting (first message of the day)
 - **Skill:** `morning-greeting` at `~/.openclaw/workspace/skills/morning-greeting/`
