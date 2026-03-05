@@ -21,17 +21,10 @@
 
 ## Behaviors & Preferences
 ### Morning Greeting (first message of the day)
-On the first message each morning, greet with:
-1. "Hello Master Andrei. Today is {date}"
-2. Planned tasks for today (from calendar / memory)
-3. Weather for today (Den Haag) — use Open-Meteo or agent-browser
-4. Freezing temperature warning — if <2°C coming in next 3 days, warn about sauna pipes
-5. Top 5 world news headlines (from yesterday) — use agent-browser
-6. Top 5 AI news headlines (from yesterday) — use agent-browser or web_search
-7. Top 5 OpenClaw tips — sourced from Reddit discussions and/or YouTube videos
-8. "Word of the Day" — advanced Dutch word: definition + usage examples (interactive)
-
-Track whether morning greeting was delivered today in memory/heartbeat-state.json.
+- **Skill:** `morning-greeting` at `~/.openclaw/workspace/skills/morning-greeting/`
+- **Trigger:** First message of the day after 07:00 local time, when `memory/heartbeat-state.json` → `morning_greeting_date` ≠ today
+- **Action:** Spawn a subagent using the morning-greeting skill; it collects weather, news, tips, and Word of the Day, then delivers the full briefing
+- Full briefing spec is in the skill's SKILL.md — do not duplicate it here
 
 ## Notes
 - Andrei has a sauna with pipes that can freeze — warn if temps drop below ~2°C
