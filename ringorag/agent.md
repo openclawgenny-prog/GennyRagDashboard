@@ -246,20 +246,41 @@ The Haystack service handles all embedding internally (it uses Ollama `all-minil
 
 ## Infrastructure Endpoints
 
-**Postgres (ringorag schema):**
-- Host: `172.21.0.2`, user: `andrei`, db: `vectordb`, password: `PostgressGreenCat1!`
-- Python: `psycopg2.connect(host='172.21.0.2', user='andrei', dbname='vectordb', password='PostgressGreenCat1!')`
-- Schema: `ringorag` — tables: `projects`, `tasks`, `events`, `embeddings_log`
+**⚠️ Never hardcode credentials or endpoints. Always load from `credentials.env` via the config loaders.**
 
-**Ollama Embeddings (for Postgres classification only):**
-- `POST http://172.17.0.2:11434/api/embeddings` — `{"model":"all-minilm:latest","prompt":"<text>"}`
-- Returns: `{"embedding": [...]}` — 384 dimensions
+### For Python scripts:
+```python
+import sys; sys.path.insert(0, '/home/andrei/.openclaw/workspace/ringorag')
+from config import cfg
 
-**Haystack (external service — consume only):**
-- Base URL: `http://127.0.0.1:8000`
-- Ingest: `POST /documents/index` — `{"documents":[{"content":"...","meta":{...}}]}`
-- Search: `POST /documents/search` — `{"query":"...","top_k":5}`
-- Health: `GET /health`
+# Postgres
+conn = psycopg2.connect(**cfg.pg_connect)
+
+# Haystack
+requests.post(cfg.haystack_index, json={...})
+requests.post(cfg.haystack_search, json={...})
+requests.get(cfg.haystack_health)
+
+# Ollama
+requests.post(cfg.ollama_embed, json={"model": cfg.ollama_model, "prompt": "..."})
+
+# Settings
+cfg.rag_group          # "AiPilots"
+cfg.pg_schema          # "ringorag"
+cfg.classify_threshold # 0.6
+cfg.lookahead_days     # 7
+```
+
+### For bash scripts:
+```bash
+source /home/andrei/.openclaw/workspace/ringorag/config.sh
+# Then use: $RINGORAG_PG_HOST, $RINGORAG_HAYSTACK_INDEX, $RINGORAG_OLLAMA_EMBED, etc.
+```
+
+### Config files location:
+- `credentials.env` — all values (single source of truth)
+- `config.py` — Python loader (`from config import cfg`)
+- `config.sh` — Bash loader (`source config.sh`)
 
 ---
 
