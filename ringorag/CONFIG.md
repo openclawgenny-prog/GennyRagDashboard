@@ -8,20 +8,14 @@
 - **Repository:** `/home/andrei/.openclaw/workspace/ringorag/`
 
 ## Known Projects
-Projects are **owned by Postgres** (`ringorag.projects`). Haystack is a downstream RAG index — documents are pushed there after Postgres writes, tagged with the project name.
+Projects are **owned by the RAG Dashboard** (`public.rag_projects`). Create/edit/delete projects via the Dashboard UI — Ringorag reads them from there and never manages project CRUD itself.
 
-Each project has:
-- `name` — unique identifier, used as Haystack metadata tag (`rag_tag`)
-- `description` — human-readable summary, used for semantic classification of incoming data
-- `description_embedding` — 384-dim vector (Ollama all-minilm:latest), used for cosine similarity classification via pgvector
-- `rag_group` — always `AiPilots` (team-wide Haystack group)
+Ringorag extends `public.rag_projects` with one extra column:
+- `description_embedding vector(384)` — auto-maintained by Ringorag after every ingest; used for cosine similarity classification of incoming data
 
-Current projects (seed data in `schema.sql`):
-- `docker-pipeline` — Docker containerization and CI/CD workflows
-- `trading-playground` — Trading bot development and experimentation
-- `openclaw-subagents` — OpenClaw agent orchestration and skills
+The Haystack `AiPilots` group is shared. All Ringorag documents are pushed there tagged with `meta.rag_tag = project.name`.
 
-To add/edit projects: `INSERT`/`UPDATE` in `ringorag.projects`. Haystack receives documents tagged with the project name — it does **not** store project config.
+**To add a project:** Create it in the RAG Dashboard UI under the AiPilots group. Ringorag will pick it up on next invocation and embed its description automatically.
 
 ## Infrastructure (Local, Running)
 

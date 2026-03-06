@@ -39,18 +39,18 @@
 
 ## Projects Source
 
-Projects are **owned by Postgres** (`ringorag.projects`). On every invocation, load them fresh:
+Projects are **owned by the RAG Dashboard** (`public.rag_projects`). On every invocation, load them fresh:
 
 ```sql
-SELECT id, name, description, description_embedding, rag_group, rag_tag, tags, doc_count
-FROM ringorag.projects
-ORDER BY name;
+SELECT p.id, p.name, p.description, p.description_embedding
+FROM public.rag_projects p
+ORDER BY p.name;
 ```
 
-Use `name` as the Haystack metadata tag (`rag_tag`) and `id` as `project_id` in all operations.
-Never hardcode project names. Projects are managed via Postgres — Haystack is a downstream index only.
+Use `p.name` as the Haystack metadata tag (`rag_tag`) and `p.id` as `project_id` in all Ringorag tables.
+Never create or delete projects — that's the Dashboard's job. Ringorag only reads project config and updates `description_embedding` after ingests.
 
-**Haystack documents are always tagged with `meta.rag_tag = project.name` and `meta.rag_group = "AiPilots"` — but project config (name, description, embeddings) lives in Postgres, not Haystack.**
+**Haystack documents are tagged with `meta.rag_tag = project.name` and `meta.rag_group = "AiPilots"`.**
 
 ---
 
@@ -79,7 +79,7 @@ Never hardcode project names. Projects are managed via Postgres — Haystack is 
 **When:** User provides meeting notes, Slack messages, emails, or other raw content and wants it indexed for future queries.
 
 **Process:**
-1. **Load projects:** Query `ringorag.projects` (see Projects Source above)
+1. **Load projects:** Query `public.rag_projects` (see Projects Source above)
 2. **Embed:** Call Ollama to generate vector embedding of input text
 3. **Classify:** If project not specified, embed the input text and embed each project's `description` (or fall back to project `name` if description is empty). Pick the project with highest cosine similarity. Threshold: 0.5. If no clear match, ask user.
 4. **Extract:** Parse out tasks, deadlines, owners, status
@@ -90,8 +90,7 @@ Never hardcode project names. Projects are managed via Postgres — Haystack is 
    - Retrieve all existing docs for that project from Haystack
    - Summarize combined content into updated project description
    - Embed the new description via Ollama
-   - Update projects.description and description_embedding in Postgres
-   - Increment doc_count
+   - Update `public.rag_projects.description` and `description_embedding` in Postgres
 
 **Command:** `./ingest.sh "<raw_text>" [project_name]`
 
@@ -112,7 +111,7 @@ SELECT
   'todo',
   'meeting',
   'Meeting notes: john to deploy docker-pipeline by friday...'
-FROM ringorag.projects p WHERE p.name = 'docker-pipeline';
+FROM public.rag_projects p WHERE p.name = 'docker-pipeline';
 ```
 
 **Ollama Embed Call (manual example):**
@@ -185,7 +184,7 @@ curl -X POST http://127.0.0.1:8000/documents/search \
 ```sql
 SELECT t.title, t.owner, t.deadline, t.status
 FROM ringorag.tasks t
-JOIN ringorag.projects p ON t.project_id = p.id
+JOIN public.rag_projects p ON t.project_id = p.id
 WHERE p.name = 'trading-playground' AND t.deadline > NOW()
 ORDER BY t.deadline ASC;
 ```
@@ -221,7 +220,7 @@ SELECT
   t.priority,
   t.status
 FROM ringorag.tasks t
-JOIN ringorag.projects p ON t.project_id = p.id
+JOIN public.rag_projects p ON t.project_id = p.id
 WHERE t.deadline BETWEEN NOW() AND NOW() + INTERVAL '7 days'
 ORDER BY t.deadline ASC;
 ```
@@ -293,7 +292,7 @@ source /home/andrei/.openclaw/workspace/ringorag/config.sh
 ## Rules & Guardrails
 
 1. **Never hallucinate:** If data isn't in the database or Haystack, say so.
-2. **Project validation:** Only accept queries for projects that exist in `ringorag.projects`. Never invent or hardcode project names.
+2. **Project validation:** Only accept queries for projects that exist in `public.rag_projects`. Never invent or hardcode project names.
 3. **Classification threshold:** Use 0.6 cosine similarity as cutoff for project assignment; below that, ask user.
 4. **Deduplication:** Check content_hash in embeddings_log before re-embedding identical content.
 5. **RAG metadata:** All Haystack documents must include metadata:
