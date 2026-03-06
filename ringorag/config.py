@@ -42,6 +42,11 @@ class RingoragConfig:
     haystack_index   = _env["RINGORAG_HAYSTACK_URL"] + _env["RINGORAG_HAYSTACK_INDEX_PATH"]
     haystack_search  = _env["RINGORAG_HAYSTACK_URL"] + _env["RINGORAG_HAYSTACK_SEARCH_PATH"]
     haystack_health  = _env["RINGORAG_HAYSTACK_URL"] + _env["RINGORAG_HAYSTACK_HEALTH_PATH"]
+    haystack_api_key = _env.get("RINGORAG_HAYSTACK_API_KEY", "")
+
+    @property
+    def haystack_headers(self):
+        return {"X-API-Key": self.haystack_api_key} if self.haystack_api_key else {}
 
     # Ollama
     ollama_url       = _env["RINGORAG_OLLAMA_URL"]

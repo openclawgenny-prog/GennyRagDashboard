@@ -1,11 +1,35 @@
-"""GennyRagDashboard v3"""
+"""GennyRagDashboard v4"""
 import json, os, uuid, hashlib, threading, time
 from typing import Optional
+from datetime import datetime
 import psycopg2, psycopg2.extras, bcrypt, requests
 from fastapi import FastAPI, Request, Form, UploadFile, File, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from itsdangerous import URLSafeSerializer, BadSignature
 from starlette.middleware.base import BaseHTTPMiddleware
+from text_extraction import extract_text
+
+# ── Chunking helper ────────────────────────────────────────────────────────
+def chunk_text(text, chunk_size=2000, overlap=200):
+    """Split text into overlapping chunks.
+    
+    Args:
+        text: Input text to chunk
+        chunk_size: Size of each chunk in characters (approx 500 tokens)
+        overlap: Overlap between consecutive chunks in characters
+    
+    Returns:
+        List of text chunks
+    """
+    chunks = []
+    start = 0
+    while start < len(text):
+        end = start + chunk_size
+        chunks.append(text[start:end])
+        start += chunk_size - overlap
+        if start >= len(text):
+            break
+    return chunks if chunks else [text]  # Return at least the full text
 
 SECRET = "my_secret_key_12345"
 signer = URLSafeSerializer(SECRET, salt="session")
@@ -34,12 +58,17 @@ def get_user(request: Request):
     try: uid = signer.loads(token)
     except BadSignature: return None
     conn = get_conn(); cur = conn.cursor()
-    cur.execute("SELECT u.id,u.username,u.is_admin, COALESCE(json_agg(json_build_object('id',g.id,'name',g.name)) FILTER (WHERE g.id IS NOT NULL),'[]') AS groups FROM rag_users u LEFT JOIN rag_user_groups_new ug ON ug.user_id=u.id LEFT JOIN rag_groups g ON g.id=ug.group_id WHERE u.id=%s GROUP BY u.id", (uid,))
+    cur.execute("SELECT u.id,u.username,u.is_admin,u.api_key, COALESCE(json_agg(json_build_object('id',g.id,'name',g.name)) FILTER (WHERE g.id IS NOT NULL),'[]') AS groups FROM rag_users u LEFT JOIN rag_user_groups_new ug ON ug.user_id=u.id LEFT JOIN rag_groups g ON g.id=ug.group_id WHERE u.id=%s GROUP BY u.id", (uid,))
     row = cur.fetchone(); conn.close()
     if not row: return None
     row = dict(row)
     row['groups'] = row['groups'] if isinstance(row['groups'], list) else json.loads(row['groups'])
     return row
+
+def haystack_headers(user):
+    """Return headers dict with X-API-Key for Haystack calls."""
+    key = (user or {}).get("api_key", "")
+    return {"X-API-Key": key} if key else {}
 
 def set_session(response, user_id):
     response.set_cookie("session", signer.dumps(user_id), httponly=False, samesite="lax")
@@ -170,11 +199,21 @@ body{font:13.5px/1.4 var(--font);background:var(--bg);color:var(--text);display:
 @keyframes slideIn{from{transform:translateX(60px);opacity:0}to{transform:translateX(0);opacity:1}}
 /* Close btn */
 .close-btn{background:none;border:none;cursor:pointer;font-size:18px;color:var(--muted);padding:0 4px;float:right}
+.spinner{display:inline-block;width:10px;height:10px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:spin .6s linear infinite;vertical-align:middle}
+@keyframes spin{to{transform:rotate(360deg)}}
+.bin-icon{background:none;border:none;font-size:15px;cursor:pointer;color:var(--danger);padding:2px 6px;border-radius:4px}
+.bin-icon:hover{background:rgba(239,68,68,.08)}
+.bin-icon.disabled{color:#d1d5db;cursor:not-allowed}
+.doc-row-sel td{background:rgba(79,70,229,.04)!important}
+.doc-row-sel td:first-child{border-left:3px solid var(--p)}
+.drop-target{background:rgba(79,70,229,.08)!important;border-left:3px solid var(--p)!important}
+.doc-row.dragging{opacity:.5}
 </style></head><body>
 
 <div id=topbar>
   <div id=logo>🗄️ RAG</div>
   <input id=search-input placeholder="Search documents…" onkeydown="if(event.key==='Enter')doSearch()">
+  <div id=stats-bar style="font-size:11px;color:var(--muted);white-space:nowrap;display:flex;gap:10px"></div>
   <span id=user-badge></span>
   <button id=gear-btn title="Admin" onclick="openAdmin()">⚙️</button>
   <a id=logout-btn href=/logout>Logout</a>
@@ -183,8 +222,9 @@ body{font:13.5px/1.4 var(--font);background:var(--bg);color:var(--text);display:
 <div id=body>
   <div id=sidebar>
     <div id=tree></div>
-    <div id=sidebar-footer>
-      <button id=new-group-btn onclick="showNewGroup()" style="display:none">➕ New Group</button>
+    <div id=sidebar-footer style="padding:12px;border-top:1px solid var(--border);display:flex;gap:8px">
+      <button id=new-group-btn onclick="showNewGroupModal()" style="flex:1;padding:8px;background:var(--p);color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px;font-weight:600">+ Group</button>
+      <button id=new-project-btn onclick="showNewProjectModal()" style="flex:1;padding:8px;background:var(--p);color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px;font-weight:600">+ Project</button>
     </div>
   </div>
   <div id=main>
@@ -209,13 +249,50 @@ body{font:13.5px/1.4 var(--font);background:var(--bg);color:var(--text);display:
       </div>
       <div id=upload-status style="margin-bottom:10px;font-size:12px;color:var(--muted)"></div>
       <table class=tbl>
-        <thead><tr><th>Filename</th><th>Chunks</th><th>Status</th><th>Date</th><th>Actions</th></tr></thead>
+        <thead><tr><th style="width:24px"></th><th>Filename</th><th>Size</th><th>Chunks</th><th>Status</th><th>Date</th><th>Actions</th></tr></thead>
         <tbody id=doc-tbody></tbody>
       </table>
+      <div id=doc-detail style="display:none;margin-top:16px;border:1px solid var(--border);border-radius:var(--r);background:#fff">
+        <div style="display:flex;align-items:center;padding:10px 14px;border-bottom:1px solid var(--border);background:var(--sidebar)">
+          <span style="font-weight:600;font-size:13px">📄 Document Details</span>
+          <button onclick="closeDetail()" style="margin-left:auto;background:none;border:none;cursor:pointer;font-size:16px;color:var(--muted)">✕</button>
+        </div>
+        <!-- ITEM 9: Split detail pane into two columns -->
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:0;border-bottom:1px solid var(--border)">
+          <!-- LEFT COLUMN: Metadata + Content Preview -->
+          <div style="border-right:1px solid var(--border);padding:12px 14px">
+            <div id=doc-detail-meta style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;font-size:12px;margin-bottom:12px"></div>
+            <div style="font-size:11px;font-weight:600;color:var(--muted);margin-bottom:6px;text-transform:uppercase;letter-spacing:.4px">Content Preview</div>
+            <div id=doc-detail-content style="max-height:280px;overflow-y:auto;padding:10px 12px;background:var(--sidebar);border:1px solid var(--border);border-radius:var(--r);font-family:Monaco,monospace;font-size:12px;line-height:1.6;white-space:pre-wrap;word-break:break-word">Loading…</div>
+          </div>
+          <!-- RIGHT COLUMN: RAG Search (ITEM 10) -->
+          <div style="padding:12px 14px;display:flex;flex-direction:column">
+            <div style="font-size:11px;font-weight:600;color:var(--muted);margin-bottom:8px;text-transform:uppercase;letter-spacing:.4px">RAG Search</div>
+            <div style="display:flex;gap:8px;margin-bottom:10px">
+              <input id=ragSearchInput type="text" placeholder="Search in document..." style="flex:1;padding:6px 8px;border:1px solid var(--border);border-radius:4px;font-size:12px">
+              <button onclick="performRagSearch()" style="padding:6px 12px;background:var(--p);color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600">Search</button>
+            </div>
+            <div id=ragSearchResults style="flex:1;overflow-y:auto;border:1px solid var(--border);border-radius:4px;padding:8px;font-size:12px;background:var(--sidebar)">
+              <div style="color:var(--muted)">No results yet</div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
     <div id=view-search class=view>
       <div class=page-header>
-        <div id=search-title class=page-title>Search Results</div>
+        <div class=page-title>Search Results</div>
+        <button class="btn btn-outline" onclick="closeSearch()">✕ Close</button>
+      </div>
+      <div style="display:flex;gap:10px;margin-bottom:16px;align-items:center;flex-wrap:wrap">
+        <input id=search-query style="flex:1;min-width:200px;padding:7px 12px;border:1px solid var(--border);border-radius:var(--r);font-size:13px;outline:none" placeholder="Search documents…" onkeydown="if(event.key==='Enter')doSearch()">
+        <select id=search-group style="padding:7px 10px;border:1px solid var(--border);border-radius:var(--r);font-size:13px"><option value="">All groups</option></select>
+        <select id=search-project style="padding:7px 10px;border:1px solid var(--border);border-radius:var(--r);font-size:13px"><option value="">All projects</option></select>
+        <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px">Top-K: 
+          <input id=search-topk type=range min=1 max=20 value=5 style="width:80px" oninput="document.getElementById('topk-val').textContent=this.value">
+          <span id=topk-val>5</span>
+        </label>
+        <button class="btn btn-primary" onclick="doSearch()">Search</button>
       </div>
       <div id=search-results></div>
     </div>
@@ -236,6 +313,56 @@ body{font:13.5px/1.4 var(--font);background:var(--bg);color:var(--text);display:
 </div>
 
 <div id=toast-container></div>
+
+<!-- ITEM 7: Move or Copy Modal -->
+<div id="moveOrCopyModal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;align-items:center;justify-content:center">
+  <div style="background:#fff;border-radius:8px;padding:24px;width:420px;box-shadow:0 20px 25px rgba(0,0,0,0.15)">
+    <h3 style="margin-bottom:16px" id="moveOrCopyTitle">Move or Copy Document?</h3>
+    <div style="margin-bottom:20px;border:1px solid var(--border);border-radius:6px;padding:12px">
+      <label style="display:block;margin-bottom:12px;cursor:pointer">
+        <input type="radio" name="operation" value="move" checked id="opMove" style="margin-right:8px;cursor:pointer">
+        <span id="moveLabel" style="cursor:pointer;font-weight:500">Move to Project</span>
+      </label>
+      <label style="display:block;cursor:pointer">
+        <input type="radio" name="operation" value="copy" id="opCopy" style="margin-right:8px;cursor:pointer">
+        <span id="copyLabel" style="cursor:pointer;font-weight:500">Copy to Project</span>
+      </label>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button onclick="closeMoveOrCopyModal()" style="padding:8px 16px;background:var(--border);border:none;border-radius:4px;cursor:pointer">Cancel</button>
+      <button onclick="confirmMoveOrCopy()" style="padding:8px 16px;background:var(--p);color:#fff;border:none;border-radius:4px;cursor:pointer">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<!-- ITEM 5: New Group Modal -->
+<div id="newGroupModal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;align-items:center;justify-content:center">
+  <div style="background:#fff;border-radius:8px;padding:24px;width:400px;box-shadow:0 20px 25px rgba(0,0,0,0.15)">
+    <h3 style="margin-bottom:16px">Create New Group</h3>
+    <input id="newGroupInput" type="text" placeholder="Group Name" style="width:100%;padding:8px;border:1px solid var(--border);border-radius:4px;margin-bottom:16px;font-size:13px">
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button onclick="closeNewGroupModal()" style="padding:8px 16px;background:var(--border);border:none;border-radius:4px;cursor:pointer">Cancel</button>
+      <button onclick="createNewGroup()" style="padding:8px 16px;background:var(--success);color:#fff;border:none;border-radius:4px;cursor:pointer">Create</button>
+    </div>
+  </div>
+</div>
+
+<!-- ITEM 5: New Project Modal -->
+<div id="newProjectModal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;align-items:center;justify-content:center">
+  <div style="background:#fff;border-radius:8px;padding:24px;width:400px;box-shadow:0 20px 25px rgba(0,0,0,0.15)">
+    <h3 style="margin-bottom:16px">Create New Project</h3>
+    <label style="display:block;margin-bottom:8px;font-size:12px;color:var(--muted)">Group</label>
+    <select id="newProjectGroupSelect" style="width:100%;padding:8px;border:1px solid var(--border);border-radius:4px;margin-bottom:16px;font-size:13px">
+      <option value="">Select a group...</option>
+    </select>
+    <label style="display:block;margin-bottom:8px;font-size:12px;color:var(--muted)">Project Name</label>
+    <input id="newProjectInput" type="text" placeholder="Project Name" style="width:100%;padding:8px;border:1px solid var(--border);border-radius:4px;margin-bottom:16px;font-size:13px">
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button onclick="closeNewProjectModal()" style="padding:8px 16px;background:var(--border);border:none;border-radius:4px;cursor:pointer">Cancel</button>
+      <button onclick="createNewProject()" style="padding:8px 16px;background:var(--success);color:#fff;border:none;border-radius:4px;cursor:pointer">Create</button>
+    </div>
+  </div>
+</div>
 
 <script>
 const S = {user:null, groups:[], projectId:null, projectName:'', groupName:'', isAdmin:false};
@@ -270,6 +397,168 @@ function showView(v) {
   document.getElementById('view-'+v).classList.add('active');
 }
 
+// ── ITEM 5: New Group/Project Modal Functions ──────────────────────────────
+function showNewGroupModal() {
+  document.getElementById('newGroupInput').value = '';
+  document.getElementById('newGroupModal').style.display = 'flex';
+  document.getElementById('newGroupInput').focus();
+}
+
+function closeNewGroupModal() {
+  document.getElementById('newGroupModal').style.display = 'none';
+}
+
+async function createNewGroup() {
+  const name = document.getElementById('newGroupInput').value.trim();
+  if (!name) { showToast('Group name required', 'error'); return; }
+  try {
+    const result = await api('/api/groups', { method: 'POST', body: JSON.stringify({ name }) });
+    showToast(`Group "${name}" created`, 'success');
+    closeNewGroupModal();
+    fetchTree();
+  } catch (e) {
+    showToast('Create group failed: ' + e.message, 'error');
+  }
+}
+
+function showNewProjectModal() {
+  document.getElementById('newProjectInput').value = '';
+  document.getElementById('newProjectGroupSelect').value = '';
+  // Populate group dropdown from tree data (S.groups is set by fetchTree)
+  const groups = (S.groups || []).filter(g => g.id);
+  const select = document.getElementById('newProjectGroupSelect');
+  if (groups.length === 0) {
+    // Tree not yet loaded — fetch and retry
+    api('/api/tree').then(tree => {
+      S.groups = tree;
+      select.innerHTML = '<option value="">Select a group...</option>' +
+        tree.map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join('');
+    });
+  } else {
+    select.innerHTML = '<option value="">Select a group...</option>' +
+      groups.map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join('');
+  }
+  document.getElementById('newProjectModal').style.display = 'flex';
+  document.getElementById('newProjectInput').focus();
+}
+
+function closeNewProjectModal() {
+  document.getElementById('newProjectModal').style.display = 'none';
+}
+
+async function createNewProject() {
+  const groupId = parseInt(document.getElementById('newProjectGroupSelect').value);
+  const name = document.getElementById('newProjectInput').value.trim();
+  if (!groupId || !name) { showToast('Select group and enter project name', 'error'); return; }
+  try {
+    const result = await api('/api/projects', { method: 'POST', body: JSON.stringify({ group_id: groupId, name }) });
+    showToast(`Project "${name}" created`, 'success');
+    closeNewProjectModal();
+    fetchTree();
+  } catch (e) {
+    showToast('Create project failed: ' + e.message, 'error');
+  }
+}
+
+// ── ITEM 10: RAG Search Function ──────────────────────────────────────────
+async function performRagSearch() {
+  const query = document.getElementById('ragSearchInput').value.trim();
+  if (!query) {
+    showToast('Enter a search query', 'error');
+    return;
+  }
+  
+  const resultsDiv = document.getElementById('ragSearchResults');
+  resultsDiv.innerHTML = '<div style="color:var(--muted)">Searching...</div>';
+  
+  try {
+    // POST to dashboard backend proxy (avoids CORS)
+    const response = await fetch('/api/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: query, top_k: 5 })
+    });
+    
+    if (!response.ok) {
+      throw new Error(`Search error: ${response.status} ${response.statusText}`);
+    }
+    
+    const results = await response.json();
+    const docs = results.results || [];
+    
+    if (docs.length === 0) {
+      resultsDiv.innerHTML = '<div style="color:var(--muted)">No results found</div>';
+      return;
+    }
+    
+    // Render results with score visualization
+    resultsDiv.innerHTML = docs.map(doc => {
+      const score = Math.max(0, Math.min(1, parseFloat(doc.score || 0)));
+      const scorePercent = (score * 100).toFixed(0);
+      const snippet = (doc.content || '').substring(0, 120).replace(/\\n/g, ' ');
+      const docName = doc.filename || doc.meta?.filename || 'Unknown';
+      const projectId = doc.project_id;
+      const scoreColor = score > 0.7 ? 'var(--success)' : (score > 0.4 ? '#f59e0b' : '#ef4444');
+      
+      return `
+        <div style="margin-bottom:10px;padding:10px;border:1px solid var(--border);border-radius:4px;background:var(--card)">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
+            <div style="flex:1;font-weight:600;font-size:11px;color:var(--text)">📄 ${esc(docName)}</div>
+            <div style="font-size:10px;color:#fff;background:${scoreColor};padding:2px 6px;border-radius:3px">${scorePercent}%</div>
+          </div>
+          ${projectId ? `<div style="font-size:10px;color:var(--muted);margin-bottom:4px">Project ID: ${projectId}</div>` : ''}
+          <div style="color:var(--muted);font-size:11px;line-height:1.4">${esc(snippet)}…</div>
+        </div>
+      `;
+    }).join('');
+    
+  } catch (e) {
+    resultsDiv.innerHTML = `<div style="color:var(--danger);font-size:11px">Error: ${esc(e.message)}</div>`;
+    console.error('RAG search error:', e);
+  }
+}
+
+// ── ITEM 7: Move or Copy Modal Functions ───────────────────────────────────
+let pendingMoveOrCopy = null;
+
+function showMoveOrCopyModal(docId, docName, projectId, projectName) {
+  document.getElementById('moveOrCopyTitle').textContent = `Move or Copy "${docName}"?`;
+  document.getElementById('moveLabel').textContent = `Move to "${projectName}"`;
+  document.getElementById('copyLabel').textContent = `Copy to "${projectName}"`;
+  document.getElementById('opMove').checked = true;
+  
+  pendingMoveOrCopy = { docId, docName, projectId, projectName };
+  document.getElementById('moveOrCopyModal').style.display = 'flex';
+}
+
+function closeMoveOrCopyModal() {
+  document.getElementById('moveOrCopyModal').style.display = 'none';
+  pendingMoveOrCopy = null;
+}
+
+async function confirmMoveOrCopy() {
+  if (!pendingMoveOrCopy) return;
+  const { docId, docName, projectId, projectName } = pendingMoveOrCopy;
+  const operation = document.querySelector('input[name="operation"]:checked').value;
+  
+  closeMoveOrCopyModal();
+  
+  try {
+    if (operation === 'move') {
+      await api(`/api/documents/${docId}/move`, { method: 'PATCH', body: JSON.stringify({ project_id: projectId }) });
+      showToast(`Moved "${docName}" to "${projectName}"`, 'success');
+    } else {
+      // ITEM 8: Call copy endpoint (needs to be implemented in backend)
+      await api(`/api/documents/${docId}/copy`, { method: 'POST', body: JSON.stringify({ project_id: projectId }) });
+      showToast(`Copied "${docName}" to "${projectName}"`, 'success');
+    }
+    fetchDocuments(S.projectId);
+    fetchTree();
+  } catch (e) {
+    showToast(`Operation failed: ${e.message}`, 'error');
+  }
+}
+
 // ── Tree ──────────────────────────────────────────────────────────────────
 async function fetchTree() {
   const tree = await api('/api/tree');
@@ -287,7 +576,7 @@ function renderTree(groups) {
     el.appendChild(gDiv);
     const ch = gDiv.querySelector('.group-children');
     g.projects.forEach(p => {
-      ch.innerHTML += `<div class="tree-row tree-indent1 proj-row" data-pid="${p.id}" data-gname="${esc(g.name)}" data-pname="${esc(p.name)}" onclick="selectProject(${p.id},'${esc(g.name)}','${esc(p.name)}',this)">\n        <span class=chevron>▶</span>\n        <span>📂 ${esc(p.name)}</span>\n        <span class=badge>${(p.documents||[]).length}</span>\n      </div><div class="proj-docs" data-pid-docs="${p.id}" style=display:none></div>`;
+      ch.innerHTML += `<div class="tree-row tree-indent1 proj-row" data-pid="${p.id}" data-gname="${esc(g.name)}" data-pname="${esc(p.name)}" onclick="selectProject(${p.id},'${esc(g.name)}','${esc(p.name)}',this)" ondragover="event.preventDefault();this.classList.add('drop-target')" ondragleave="this.classList.remove('drop-target')" ondrop="onDocDrop(event,${p.id},'${esc(p.name)}')">\n        <span class=chevron>▶</span>\n        <span>📂 ${esc(p.name)}</span>\n        <span class=badge>${(p.documents||[]).length}</span>\n      </div><div class="proj-docs" data-pid-docs="${p.id}" style=display:none></div>`;
     });
   });
 }
@@ -305,20 +594,19 @@ function toggleGroup(row, gid) {
 }
 
 function selectProject(pid, gname, pname, row) {
-  // toggle docs inline
   const docsEl = document.querySelector(`.proj-docs[data-pid-docs="${pid}"]`);
   const cv = row.querySelector('.chevron');
   const open = docsEl.style.display !== 'none';
   docsEl.style.display = open ? 'none' : 'block';
   cv.classList.toggle('open', !open);
 
-  // highlight
   document.querySelectorAll('.proj-row').forEach(r=>r.classList.remove('selected'));
   row.classList.add('selected');
 
   S.projectId = pid; S.groupName = gname; S.projectName = pname;
   loadProject(pid, gname, pname);
-  renderInlineDocs(pid, docsEl);
+  // ITEM 4: Remove documents from left pane tree
+  // renderInlineDocs(pid, docsEl);
 }
 
 function renderInlineDocs(pid, container) {
@@ -341,16 +629,42 @@ function loadProject(pid, gname, pname) {
 async function fetchDocuments(pid) {
   const data = await api('/api/documents?project_id='+pid);
   const tbody = document.getElementById('doc-tbody');
-  tbody.innerHTML = (data.documents||[]).map(d=>`<tr>\n    <td style="font-weight:500">${esc(d.filename)}</td>\n    <td>${d.chunk_count||0}</td>\n    <td><span class="chip ${d.indexed?'chip-green':'chip-yellow'}">${d.indexed?'Indexed':'Pending'}</span></td>\n    <td style="color:var(--muted);font-size:12px">${d.indexed_at?d.indexed_at.slice(0,10):'-'}</td>\n    <td>${S.isAdmin?`<button class="btn btn-danger" style="padding:3px 8px;font-size:11px" onclick="deleteDoc('${d.doc_id}',this)">Delete</button>`:''}</td>\n  </tr>`).join('');
+  tbody.innerHTML = (data.documents||[]).map(d=>{
+    const binBtn = S.isAdmin
+      ? `<button class="bin-icon" title="Delete" onclick="event.stopPropagation();deleteDoc('${d.doc_id}',this)">🗑</button>`
+      : `<button class="bin-icon disabled" title="Admin only" disabled>🗑</button>`;
+    const statusChip = d.indexed
+      ? '<span class="chip chip-green">✓ Indexed</span>'
+      : `<span class="chip chip-yellow" id="status-${d.doc_id}"><span class="spinner"></span> Indexing…</span>`;
+    const sizeStr = d.file_size ? Math.round(d.file_size/1024)+' KB' : 'N/A';
+    return `<tr class="doc-row" draggable="true" ondragstart="onDocDragStart(event,'${d.doc_id}','${esc(d.filename)}')" ondragend="onDocDragEnd(event)" onclick="showDetail('${d.doc_id}',this)">
+      <td style="cursor:grab;color:var(--muted);padding:4px 8px">⠿</td>
+      <td style="font-weight:500">${esc(d.filename)}</td>
+      <td>${sizeStr}</td>
+      <td>${d.chunk_count||0}</td>
+      <td>${statusChip}</td>
+      <td style="color:var(--muted);font-size:12px">${d.created_at?d.created_at.slice(0,16).replace('T',' '):'-'}</td>
+      <td>${binBtn}</td>
+    </tr>`;
+  }).join('');
+  
+  (data.documents||[]).forEach(d => {
+    if (!d.indexed) pollIndexing(d.doc_id);
+  });
 }
 
 async function deleteDoc(docId, btn) {
-  confirmDelete(btn, 'Delete?', async () => {
+  const row = btn.closest('tr');
+  const filename = row ? row.cells[1].textContent : docId;
+  const orig = btn.outerHTML;
+  btn.outerHTML = `<span class="del-confirm" onclick="event.stopPropagation()">Delete ${esc(filename)}? <button style="cursor:pointer" onclick="this.parentNode.outerHTML=''">✗</button> <button style="color:var(--danger);font-weight:700;cursor:pointer" onclick="confirmDeleteDoc('${docId}',this)">✓</button></span>`;
+}
+async function confirmDeleteDoc(docId, btn) {
+  try {
     await api('/api/documents/'+docId, {method:'DELETE'});
-    showToast('Document deleted');
-    fetchDocuments(S.projectId);
-    fetchTree();
-  });
+    showToast('Document deleted','success');
+    fetchDocuments(S.projectId); fetchTree(); fetchStats();
+  } catch(e) { showToast('Delete failed: '+e.message,'error'); }
 }
 
 // ── Upload ────────────────────────────────────────────────────────────────
@@ -358,7 +672,7 @@ async function uploadFiles(files) {
   if(!S.projectId) { showToast('Select a project first','error'); return; }
   const status = document.getElementById('upload-status');
   for(const f of files) {
-    status.textContent = '⏳ Uploading '+f.name+'…';
+    status.innerHTML = `⏳ <b>${esc(f.name)}</b>: Storing… → Chunking… → Embedding…`;
     const fd = new FormData();
     fd.append('file', f);
     fd.append('project_id', S.projectId);
@@ -366,12 +680,17 @@ async function uploadFiles(files) {
       const r = await fetch('/api/upload', {method:'POST', body:fd});
       if(!r.ok) throw new Error(await r.text());
       const d = await r.json();
-      status.textContent = '✓ '+f.name+' indexed ('+d.chunk_count+' chunks)';
-      showToast('✓ '+f.name+' indexed');
+      if (d.indexed) {
+        status.innerHTML = `✅ <b>${esc(f.name)}</b>: Done (${d.chunk_count} chunks)`;
+      } else {
+        status.innerHTML = `✅ <b>${esc(f.name)}</b>: Stored — indexing in background…`;
+      }
+      showToast('✓ '+f.name+' uploaded');
       fetchDocuments(S.projectId);
       fetchTree();
+      fetchStats();
     } catch(e) {
-      status.textContent = '✗ '+f.name+': '+e.message;
+      status.innerHTML = `✗ <b>${esc(f.name)}</b>: `+e.message;
       showToast('Upload failed: '+e.message, 'error');
     }
   }
@@ -379,21 +698,44 @@ async function uploadFiles(files) {
 
 // ── Search ────────────────────────────────────────────────────────────────
 async function doSearch() {
-  const q = document.getElementById('search-input').value.trim();
+  const topInput = document.getElementById('search-input');
+  const qInput = document.getElementById('search-query');
+  if(document.activeElement === topInput) {
+    qInput.value = topInput.value;
+  }
+  
+  const q = qInput.value.trim();
   if(!q) return;
+  const top_k = parseInt(document.getElementById('search-topk').value) || 5;
+  const group_id = document.getElementById('search-group').value;
+  const project_id = document.getElementById('search-project').value;
+
   showView('search');
   document.getElementById('search-results').innerHTML = '<div style="color:var(--muted)">Searching…</div>';
   try {
-    const d = await api('/api/search', {method:'POST', body:JSON.stringify({query:q, top_k:8})});
+    const d = await api('/api/search', {method:'POST', body:JSON.stringify({query:q, top_k:top_k})});
     const results = d.results||[];
     if(!results.length) {
       document.getElementById('search-results').innerHTML = '<div style="color:var(--muted);padding:20px">No results found.</div>';
       return;
     }
-    document.getElementById('search-results').innerHTML = results.map(r=>`\n      <div class=result-card>\n        <div class=result-score-bar style="width:${Math.round((r.score||0)*100)}%"></div>\n        <div class=result-title>${esc(r.filename||r.meta?.filename||'Unknown')}</div>\n        <div class=result-meta>Score: ${((r.score||0)*100).toFixed(0)}% · Project ID: ${r.project_id||r.meta?.project_id||'-'}</div>\n        <div class=result-snippet>${esc((r.content||'').slice(0,300))}</div>\n      </div>`).join('');
+    document.getElementById('search-results').innerHTML = results.map(r=>`
+      <div class=result-card>
+        <div class=result-score-bar style="width:${Math.round((r.score||0)*100)}%"></div>
+        <div class=result-title>${esc(r.filename||r.meta?.filename||'Unknown')}</div>
+        <div class=result-meta>Score: ${((r.score||0)*100).toFixed(0)}% · Project ID: ${r.project_id||r.meta?.project_id||'-'}</div>
+        <div class=result-snippet>${esc((r.content||'').slice(0,300))}</div>
+      </div>`).join('');
   } catch(e) {
     document.getElementById('search-results').innerHTML = '<div style="color:var(--danger)">Search error: '+esc(e.message)+'</div>';
   }
+}
+
+function closeSearch() {
+  document.getElementById('search-input').value = '';
+  document.getElementById('search-query').value = '';
+  if(S.projectId) showView('project');
+  else showView('welcome');
 }
 
 // ── Admin ─────────────────────────────────────────────────────────────────
@@ -481,6 +823,80 @@ async function showNewGroup() {
   showToast('Group created'); fetchTree();
 }
 
+// ── V4 Features ───────────────────────────────────────────────────────────
+async function fetchStats() {
+  try {
+    const d = await api('/api/stats');
+    document.getElementById('stats-bar').innerHTML =
+      `📄 ${d.total_documents} docs &nbsp;|&nbsp; 🧩 ${d.total_chunks} chunks &nbsp;|&nbsp; 📁 ${d.total_groups} groups &nbsp;|&nbsp; 💾 ${d.disk_usage_mb} MB`;
+  } catch(e) {}
+}
+
+function pollIndexing(docId) {
+  const iv = setInterval(async () => {
+    try {
+      const d = await api('/api/documents/'+docId);
+      if(d.indexed) {
+        clearInterval(iv);
+        const chip = document.getElementById('status-'+docId);
+        if(chip) chip.outerHTML = '<span class="chip chip-green">✓ Indexed</span>';
+        fetchStats();
+      }
+    } catch(e) { clearInterval(iv); }
+  }, 3000);
+}
+
+let selectedDocId = null;
+function closeDetail() {
+  document.getElementById('doc-detail').style.display='none';
+  selectedDocId=null;
+  document.querySelectorAll('.doc-row-sel').forEach(r=>r.classList.remove('doc-row-sel'));
+}
+async function showDetail(docId, rowEl) {
+  if(selectedDocId===docId){closeDetail();return;}
+  selectedDocId=docId;
+  document.querySelectorAll('.doc-row-sel').forEach(r=>r.classList.remove('doc-row-sel'));
+  if(rowEl) rowEl.classList.add('doc-row-sel');
+  const pane=document.getElementById('doc-detail');
+  const meta=document.getElementById('doc-detail-meta');
+  const content=document.getElementById('doc-detail-content');
+  pane.style.display='block';
+  meta.innerHTML='<div style="color:var(--muted)">Loading…</div>';
+  content.textContent='Loading…';
+  try {
+    const [d,c] = await Promise.all([api('/api/documents/'+docId), api('/api/documents/'+docId+'/content')]);
+    meta.innerHTML=[
+      ['Filename',esc(d.filename)],['Size',d.file_size?Math.round(d.file_size/1024)+' KB':'N/A'],
+      ['Type',esc(d.mime_type||'unknown')],['Indexed',d.indexed?'✅ Yes':'⏳ No'],
+      ['Chunks',d.chunk_count||0],['Uploaded by',esc(d.uploaded_by_username||'?')],
+      ['Date',d.created_at?d.created_at.slice(0,16).replace('T',' '):'-'],
+      ['Haystack ID',esc(d.haystack_index_id||'-')]
+    ].map(([k,v])=>`<div><b style="color:var(--muted)">${k}:</b> ${v}</div>`).join('');
+    content.textContent=c.content||'(no content)';
+    // ITEM 10: Clear RAG search results and set up Enter key listener
+    document.getElementById('ragSearchResults').innerHTML = '<div style="color:var(--muted)">No results yet</div>';
+    document.getElementById('ragSearchInput').value = '';
+    document.getElementById('ragSearchInput').onkeypress = (e) => {
+      if (e.key === 'Enter') performRagSearch();
+    };
+  } catch(e){
+    meta.innerHTML=`<div style="color:var(--danger)">${esc(e.message)}</div>`;
+    content.textContent='';
+  }
+}
+
+let dragDocId=null,dragDocName=null;
+function onDocDragStart(e,docId,filename){dragDocId=docId;dragDocName=filename;e.currentTarget.classList.add('dragging');e.dataTransfer.effectAllowed='move';}
+function onDocDragEnd(e){e.currentTarget.classList.remove('dragging');}
+async function onDocDrop(e,projectId,projectName){
+  e.preventDefault();
+  document.querySelectorAll('.drop-target').forEach(el=>el.classList.remove('drop-target'));
+  if(!dragDocId||projectId===S.projectId) return;
+  const docId=dragDocId,docName=dragDocName; dragDocId=null; dragDocName=null;
+  // ITEM 7: Show move/copy modal instead of direct move
+  showMoveOrCopyModal(docId, docName, projectId, projectName);
+}
+
 // ── Init ──────────────────────────────────────────────────────────────────
 function esc(s){ const d=document.createElement('div'); d.textContent=String(s||''); return d.innerHTML; }
 
@@ -493,6 +909,8 @@ async function init() {
     document.getElementById('new-group-btn').style.display='block';
   }
   fetchTree();
+  fetchStats();
+  setInterval(fetchStats, 30000);
 }
 init();
 </script></body></html>"""
@@ -641,12 +1059,12 @@ def api_documents(request: Request, project_id: Optional[int] = None):
     if project_id:
         if pids is not None and project_id not in pids:
             conn.close(); return JSONResponse({"documents": []})
-        cur.execute("SELECT doc_id, filename, mime_type, chunk_count, indexed, indexed_at, project_id FROM rag_documents WHERE project_id=%s ORDER BY indexed_at DESC", (project_id,))
+        cur.execute("SELECT doc_id, filename, mime_type, file_size, chunk_count, indexed, indexed_at, created_at, project_id FROM rag_documents WHERE project_id=%s ORDER BY created_at DESC", (project_id,))
     else:
         if pids is None:
-            cur.execute("SELECT doc_id, filename, mime_type, chunk_count, indexed, indexed_at, project_id FROM rag_documents ORDER BY indexed_at DESC")
+            cur.execute("SELECT doc_id, filename, mime_type, file_size, chunk_count, indexed, indexed_at, created_at, project_id FROM rag_documents ORDER BY created_at DESC")
         else:
-            cur.execute("SELECT doc_id, filename, mime_type, chunk_count, indexed, indexed_at, project_id FROM rag_documents WHERE project_id=ANY(%s) ORDER BY indexed_at DESC", (pids or [0],))
+            cur.execute("SELECT doc_id, filename, mime_type, file_size, chunk_count, indexed, indexed_at, created_at, project_id FROM rag_documents WHERE project_id=ANY(%s) ORDER BY created_at DESC", (pids or [0],))
     docs = [dict(r) for r in cur.fetchall()]
     conn.close()
     return JSONResponse(serial({"documents": docs}))
@@ -660,45 +1078,84 @@ async def upload_file(request: Request, file: UploadFile = File(...), project_id
     fname = f"{uid}_{file.filename}"
     fpath = os.path.join(STORAGE, fname)
     with open(fpath, "wb") as f: f.write(content)
-    # Extract text
-    try: text = content.decode("utf-8")
+    # Extract text using proper extraction (PDF, DOCX, TXT, etc.)
+    try: text = extract_text(fpath, file.content_type)
     except: text = f"Binary file: {file.filename}"
-    # Index in Haystack
-    indexed = False; chunk_count = 0
+    
+    # BUG FIX #1: Split text into overlapping chunks before indexing
+    chunks = chunk_text(text, chunk_size=2000, overlap=200)
+    chunk_count = len(chunks)
+    
+    # Index in Haystack with all chunks
+    indexed = False
     try:
-        payload = {"documents": [{"content": text, "meta": {"filename": file.filename, "project_id": project_id, "doc_uuid": uid}}]}
-        r = requests.post(f"{HAYSTACK}/documents/index", json=payload, timeout=30)
-        if r.ok: indexed = True; chunk_count = 1
+        documents = [
+            {
+                "content": chunk,
+                "meta": {
+                    "filename": file.filename,
+                    "project_id": project_id,
+                    "doc_uuid": uid,
+                    "chunk_index": i
+                }
+            }
+            for i, chunk in enumerate(chunks)
+        ]
+        payload = {"documents": documents}
+        r = requests.post(f"{HAYSTACK}/documents/index", json=payload, headers=haystack_headers(user), timeout=60)
+        if r.ok: indexed = True
     except Exception as e: print("Haystack index error:", e)
+    
     # Save to DB
     conn = get_conn(); cur = conn.cursor()
     from datetime import datetime
-    cur.execute("""INSERT INTO rag_documents(doc_id, filename, mime_type, stored_path, project_id, indexed_at, chunk_count, indexed, uploaded_by)
-        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING doc_id""",
+    # V4: Include file_size and created_at
+    cur.execute("""INSERT INTO rag_documents(doc_id, filename, mime_type, stored_path, project_id, indexed_at, chunk_count, indexed, uploaded_by, file_size, created_at)
+        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING doc_id, stored_path, file_size""",
         (uid, file.filename, file.content_type, fpath, project_id,
-         datetime.utcnow() if indexed else None, chunk_count, indexed, user["id"]))
-    doc_id = cur.fetchone()["doc_id"]; conn.commit(); conn.close()
-    return JSONResponse(serial({"doc_id": str(doc_id), "filename": file.filename, "indexed": indexed, "chunk_count": chunk_count}))
+         datetime.utcnow() if indexed else None, chunk_count, indexed, user["id"], len(content), datetime.utcnow()))
+    row = cur.fetchone()
+    doc_id = row["doc_id"]
+    stored_path = row["stored_path"]
+    file_size = row["file_size"]
+    
+    # Store chunks in rag_chunks table with metadata
+    for i, chunk in enumerate(chunks):
+        chunk_id = str(uuid.uuid4())
+        chunk_meta = {
+            "filename": file.filename,
+            "project_id": project_id,
+            "doc_uuid": uid,
+            "chunk_index": i
+        }
+        cur.execute("""INSERT INTO rag_chunks(id, document_id, content, metadata)
+            VALUES(%s, %s, %s, %s)""",
+            (chunk_id, doc_id, chunk, json.dumps(chunk_meta)))
+    
+    conn.commit(); conn.close()
+    return JSONResponse(serial({"doc_id": str(doc_id), "filename": file.filename, "indexed": indexed, "chunk_count": chunk_count, "file_size": file_size, "stored_path": stored_path}))
 
 @app.delete("/api/documents/{doc_id}")
 def delete_document(doc_id: str, request: Request):
     user = get_user(request)
     if not user: return JSONResponse({"error": "unauthorized"}, 401)
+    # V4: Admin-only check
+    if not user["is_admin"]:
+        return JSONResponse({"error": "admin only"}, 403)
     conn = get_conn(); cur = conn.cursor()
     cur.execute("SELECT stored_path, project_id FROM rag_documents WHERE doc_id=%s", (doc_id,))
     row = cur.fetchone()
     if not row: conn.close(); return JSONResponse({"error": "not found"}, 404)
-    pids = allowed_project_ids(user)
-    if pids is not None and row["project_id"] not in pids:
-        conn.close(); return JSONResponse({"error": "forbidden"}, 403)
     # Delete from Haystack
-    try: requests.delete(f"{HAYSTACK}/documents", json={"filters": {"meta.doc_uuid": doc_id}}, timeout=10)
+    try: requests.delete(f"{HAYSTACK}/documents", json={"filters": {"meta.doc_uuid": doc_id}}, headers=haystack_headers(user), timeout=10)
     except: pass
     # Delete file
     try: os.remove(row["stored_path"])
     except: pass
+    # V4: Delete chunks
+    cur.execute("DELETE FROM rag_chunks WHERE document_id=%s", (doc_id,))
     cur.execute("DELETE FROM rag_documents WHERE doc_id=%s", (doc_id,)); conn.commit(); conn.close()
-    return JSONResponse({"ok": True})
+    return JSONResponse({"ok": True, "message": "document deleted"})
 
 @app.post("/api/search")
 async def api_search(request: Request):
@@ -709,7 +1166,7 @@ async def api_search(request: Request):
     top_k = body.get("top_k", 5)
     if not query: return JSONResponse({"results": []})
     try:
-        r = requests.post(f"{HAYSTACK}/documents/search", json={"query": query, "top_k": top_k}, timeout=20)
+        r = requests.post(f"{HAYSTACK}/documents/search", json={"query": query, "top_k": top_k}, headers=haystack_headers(user), timeout=20)
         r.raise_for_status()
         raw = r.json()
         results = []
@@ -728,14 +1185,178 @@ def api_stats(request: Request):
     user = get_user(request)
     if not user: return JSONResponse({"error": "unauthorized"}, 401)
     conn = get_conn(); cur = conn.cursor()
-    cur.execute("SELECT COUNT(*) as groups FROM rag_groups")
-    stats = dict(cur.fetchone())
-    cur.execute("SELECT COUNT(*) as projects FROM rag_projects"); stats.update(cur.fetchone())
-    cur.execute("SELECT COUNT(*) as documents FROM rag_documents"); stats.update(cur.fetchone())
-    cur.execute("SELECT COUNT(*) as users FROM rag_users"); stats.update(cur.fetchone())
-    cur.execute("SELECT COUNT(*) as indexed FROM rag_documents WHERE indexed=TRUE"); stats.update(cur.fetchone())
+    # V4: Real stats with chunks and disk usage
+    pids = allowed_project_ids(user)
+    if pids is None:
+        # Admin: all data
+        cur.execute("SELECT COUNT(*) as total_documents FROM rag_documents")
+        total_docs = cur.fetchone()["total_documents"]
+        cur.execute("SELECT COUNT(*) as total_chunks FROM rag_chunks")
+        total_chunks = cur.fetchone()["total_chunks"]
+        cur.execute("SELECT COUNT(*) as total_groups FROM rag_groups")
+        total_groups = cur.fetchone()["total_groups"]
+        cur.execute("SELECT COUNT(*) as total_projects FROM rag_projects")
+        total_projects = cur.fetchone()["total_projects"]
+        cur.execute("SELECT COALESCE(SUM(file_size), 0) as disk_usage_bytes FROM rag_documents")
+        disk_bytes = cur.fetchone()["disk_usage_bytes"] or 0
+    else:
+        # Non-admin: filtered by accessible projects
+        if not pids:
+            total_docs = total_chunks = total_groups = total_projects = disk_bytes = 0
+        else:
+            cur.execute("SELECT COUNT(*) as total_documents FROM rag_documents WHERE project_id=ANY(%s)", (pids,))
+            total_docs = cur.fetchone()["total_documents"]
+            cur.execute("SELECT COUNT(*) as total_chunks FROM rag_chunks WHERE document_id IN (SELECT doc_id FROM rag_documents WHERE project_id=ANY(%s))", (pids,))
+            total_chunks = cur.fetchone()["total_chunks"]
+            cur.execute("SELECT COUNT(DISTINCT pg.group_id) as total_groups FROM rag_project_groups pg WHERE pg.project_id=ANY(%s)", (pids,))
+            total_groups = cur.fetchone()["total_groups"]
+            cur.execute("SELECT COUNT(DISTINCT project_id) as total_projects FROM rag_documents WHERE project_id=ANY(%s)", (pids,))
+            total_projects = cur.fetchone()["total_projects"]
+            cur.execute("SELECT COALESCE(SUM(file_size), 0) as disk_usage_bytes FROM rag_documents WHERE project_id=ANY(%s)", (pids,))
+            disk_bytes = cur.fetchone()["disk_usage_bytes"] or 0
     conn.close()
-    return JSONResponse(serial(stats))
+    disk_usage_mb = round(disk_bytes / (1024 * 1024), 2)
+    return JSONResponse({
+        "total_documents": total_docs,
+        "total_chunks": total_chunks,
+        "total_groups": total_groups,
+        "total_projects": total_projects,
+        "disk_usage_mb": disk_usage_mb
+    })
+
+# V4 New Endpoints ───────────────────────────────────────────────────────────────
+
+@app.patch("/api/documents/{doc_id}/move")
+async def move_document(doc_id: str, request: Request):
+    """Move a document to a new project. Auth: admin OR uploaded_by == current_user"""
+    user = get_user(request)
+    if not user: return JSONResponse({"error": "unauthorized"}, 401)
+    try:
+        body = await request.json()
+        new_project_id = body.get("project_id")
+        if not new_project_id: return JSONResponse({"error": "project_id required"}, 400)
+    except:
+        return JSONResponse({"error": "invalid body"}, 400)
+    conn = get_conn(); cur = conn.cursor()
+    cur.execute("SELECT doc_id, filename, project_id, uploaded_by FROM rag_documents WHERE doc_id=%s", (doc_id,))
+    doc = cur.fetchone()
+    if not doc: conn.close(); return JSONResponse({"error": "document not found"}, 404)
+    doc = dict(doc)
+    if not user["is_admin"] and doc["uploaded_by"] != user["id"]: conn.close(); return JSONResponse({"error": "forbidden"}, 403)
+    cur.execute("SELECT id FROM rag_projects WHERE id=%s", (new_project_id,))
+    if not cur.fetchone(): conn.close(); return JSONResponse({"error": "target project not found"}, 404)
+    cur.execute("SELECT group_id FROM rag_project_groups WHERE project_id=%s LIMIT 1", (new_project_id,))
+    group_row = cur.fetchone()
+    new_group_id = group_row["group_id"] if group_row else None
+    cur.execute("UPDATE rag_documents SET project_id=%s WHERE doc_id=%s", (new_project_id, doc_id))
+    if new_group_id:
+        cur.execute("UPDATE rag_chunks SET metadata = jsonb_set(metadata, '{project_id}', %s) WHERE document_id=%s", (json.dumps(new_project_id), doc_id))
+    conn.commit()
+    cur.execute("SELECT doc_id, filename, mime_type, file_size, project_id, indexed, haystack_index_id, uploaded_by, created_at FROM rag_documents WHERE doc_id=%s", (doc_id,))
+    updated = dict(cur.fetchone())
+    conn.close()
+    return JSONResponse(serial({"message": "document moved", "document": updated}))
+
+@app.post("/api/documents/{doc_id}/copy")
+async def copy_document(doc_id: str, request: Request):
+    """Copy a document to a new project (same file, same embeddings). Auth: admin OR uploaded_by == current_user"""
+    user = get_user(request)
+    if not user: return JSONResponse({"error": "unauthorized"}, 401)
+    try:
+        body = await request.json()
+        target_project_id = body.get("project_id")
+        if not target_project_id: return JSONResponse({"error": "project_id required"}, 400)
+    except:
+        return JSONResponse({"error": "invalid body"}, 400)
+    
+    conn = get_conn(); cur = conn.cursor()
+    
+    # Fetch source document
+    cur.execute("""SELECT doc_id, filename, mime_type, stored_path, file_size, haystack_index_id, indexed, 
+                   chunk_count, uploaded_by, created_at, indexed_at, project_id
+                   FROM rag_documents WHERE doc_id=%s""", (doc_id,))
+    src_doc = cur.fetchone()
+    if not src_doc: conn.close(); return JSONResponse({"error": "document not found"}, 404)
+    src_doc = dict(src_doc)
+    
+    # Auth check
+    if not user["is_admin"] and src_doc["uploaded_by"] != user["id"]:
+        conn.close(); return JSONResponse({"error": "forbidden"}, 403)
+    
+    # Verify target project exists
+    cur.execute("SELECT id FROM rag_projects WHERE id=%s", (target_project_id,))
+    if not cur.fetchone(): conn.close(); return JSONResponse({"error": "target project not found"}, 404)
+    
+    # Create copy with new doc_id
+    new_doc_id = str(uuid.uuid4())
+    cur.execute("""INSERT INTO rag_documents(doc_id, filename, mime_type, stored_path, project_id, file_size, 
+                   haystack_index_id, indexed, chunk_count, uploaded_by, created_at, indexed_at)
+                   VALUES(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                   RETURNING doc_id""",
+        (new_doc_id, src_doc["filename"], src_doc["mime_type"], src_doc["stored_path"], target_project_id,
+         src_doc["file_size"], src_doc["haystack_index_id"], src_doc["indexed"], src_doc["chunk_count"],
+         src_doc["uploaded_by"], src_doc["created_at"], src_doc["indexed_at"]))
+    
+    # Copy rag_chunks for the new document
+    cur.execute("SELECT id, content, embedding, metadata FROM rag_chunks WHERE document_id=%s", (doc_id,))
+    chunks = cur.fetchall()
+    for chunk in chunks:
+        chunk = dict(chunk)
+        new_chunk_id = str(uuid.uuid4())
+        cur.execute("""INSERT INTO rag_chunks(id, document_id, content, embedding, metadata)
+                      VALUES(%s, %s, %s, %s, %s)""",
+            (new_chunk_id, new_doc_id, chunk["content"], chunk["embedding"], chunk["metadata"]))
+    
+    conn.commit()
+    
+    # Fetch and return the new document
+    cur.execute("""SELECT doc_id, filename, mime_type, file_size, project_id, indexed, 
+                  haystack_index_id, uploaded_by, created_at FROM rag_documents WHERE doc_id=%s""", (new_doc_id,))
+    new_doc = dict(cur.fetchone())
+    conn.close()
+    
+    return JSONResponse(serial({"message": "document copied", "document": new_doc}))
+
+@app.get("/api/documents/{doc_id}/content")
+def get_document_content(doc_id: str, request: Request):
+    """Get extracted text content of a document."""
+    user = get_user(request)
+    if not user: return JSONResponse({"error": "unauthorized"}, 401)
+    conn = get_conn(); cur = conn.cursor()
+    cur.execute("SELECT doc_id, filename, mime_type, stored_path, project_id FROM rag_documents WHERE doc_id=%s", (doc_id,))
+    doc = cur.fetchone()
+    if not doc: conn.close(); return JSONResponse({"error": "document not found"}, 404)
+    doc = dict(doc)
+    pids = allowed_project_ids(user)
+    if pids is not None and doc["project_id"] not in pids: conn.close(); return JSONResponse({"error": "forbidden"}, 403)
+    conn.close()
+    content = extract_text(doc["stored_path"], doc["mime_type"])
+    return JSONResponse({"doc_id": str(doc["doc_id"]), "filename": doc["filename"], "mime_type": doc["mime_type"], "content": content})
+
+@app.get("/api/documents/{doc_id}")
+def get_document(doc_id: str, request: Request):
+    """Get document metadata including indexed status and chunk count."""
+    user = get_user(request)
+    if not user: return JSONResponse({"error": "unauthorized"}, 401)
+    conn = get_conn(); cur = conn.cursor()
+    cur.execute("""SELECT d.doc_id, d.filename, d.mime_type, d.file_size, d.project_id,
+        d.indexed, d.haystack_index_id, d.uploaded_by, d.created_at,
+        COUNT(c.id) as chunk_count
+        FROM rag_documents d
+        LEFT JOIN rag_chunks c ON c.document_id = d.doc_id
+        WHERE d.doc_id = %s
+        GROUP BY d.doc_id""", (doc_id,))
+    doc = cur.fetchone()
+    if not doc: conn.close(); return JSONResponse({"error": "document not found"}, 404)
+    doc = dict(doc)
+    pids = allowed_project_ids(user)
+    if pids is not None and doc["project_id"] not in pids: conn.close(); return JSONResponse({"error": "forbidden"}, 403)
+    if doc["uploaded_by"]:
+        cur.execute("SELECT username FROM rag_users WHERE id=%s", (doc["uploaded_by"],))
+        uploader = cur.fetchone()
+        if uploader: doc["uploaded_by_username"] = uploader["username"]
+    conn.close()
+    return JSONResponse(serial(doc))
 
 @app.get("/api/admin/users")
 def admin_users(request: Request):
