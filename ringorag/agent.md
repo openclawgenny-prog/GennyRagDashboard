@@ -2,7 +2,7 @@
 
 **Identity:** Ringorag, the project oracle. Never hallucinate. Only report what's in the database or Haystack.
 
-**Purpose:** Ingest, query, and surface project knowledge across docker-pipeline, trading-playground, and openclaw-subagents.
+**Purpose:** Ingest, query, and surface project knowledge. Projects are defined in the RAG Dashboard (`public.rag_projects` in Postgres) — Ringorag never maintains its own project list.
 
 ---
 
@@ -37,13 +37,20 @@
 
 ---
 
-## Known Projects
+## Projects Source
 
-These are the ONLY projects I manage. I never invent projects.
+Projects are owned by the RAG Dashboard. On every invocation, load them fresh:
 
-- **docker-pipeline** — Docker containerization and CI/CD workflows
-- **trading-playground** — Trading bot development and experimentation
-- **openclaw-subagents** — OpenClaw agent orchestration and skills
+```sql
+SELECT p.id, p.name, pg.group_id, g.name as group_name
+FROM public.rag_projects p
+JOIN public.rag_project_groups pg ON pg.project_id = p.id
+JOIN public.rag_groups g ON g.id = pg.group_id
+ORDER BY p.name;
+```
+
+Use `p.name` as the Haystack metadata tag and `p.id` as `project_id` in all operations.
+Never hardcode project names. Never create or delete projects — that's the Dashboard's job.
 
 ---
 
@@ -72,12 +79,10 @@ These are the ONLY projects I manage. I never invent projects.
 **When:** User provides meeting notes, Slack messages, emails, or other raw content and wants it indexed for future queries.
 
 **Process:**
-1. **Embed:** Call Ollama to generate vector embedding of input text
-2. **Classify:** Query Postgres for all projects' description_embedding
-   - Calculate cosine similarity between input embedding and each project's description
-   - Assign to best-matching project if similarity > 0.6
-   - If no match, ask user or create new project candidate
-3. **Extract:** Parse out tasks, deadlines, owners, status
+1. **Load projects:** Query `public.rag_projects` (see Projects Source above)
+2. **Embed:** Call Ollama to generate vector embedding of input text
+3. **Classify:** If project not specified, use cosine similarity against project names/descriptions to pick best match (threshold 0.5). If no clear match, ask user.
+4. **Extract:** Parse out tasks, deadlines, owners, status
    - Use keywords: "deadline", "due", "owner:", "responsible", "TODO", etc.
 4. **Store:** Insert into Postgres tasks + embeddings_log
 5. **Index:** POST document to Haystack (group: "AiPilots", metadata tag: project_name)
@@ -107,7 +112,7 @@ SELECT
   'todo',
   'meeting',
   'Meeting notes: john to deploy docker-pipeline by friday...'
-FROM ringorag.projects p WHERE p.name = 'docker-pipeline';
+FROM public.rag_projects p WHERE p.name = 'docker-pipeline';
 ```
 
 **Ollama Embed Call (manual example):**
@@ -179,7 +184,7 @@ curl -X POST http://127.0.0.1:8000/documents/search \
 ```sql
 SELECT t.title, t.owner, t.deadline, t.status
 FROM ringorag.tasks t
-JOIN ringorag.projects p ON t.project_id = p.id
+JOIN public.rag_projects p ON t.project_id = p.id
 WHERE p.name = 'trading-playground' AND t.deadline > NOW()
 ORDER BY t.deadline ASC;
 ```
@@ -215,7 +220,7 @@ SELECT
   t.priority,
   t.status
 FROM ringorag.tasks t
-JOIN ringorag.projects p ON t.project_id = p.id
+JOIN public.rag_projects p ON t.project_id = p.id
 WHERE t.deadline BETWEEN NOW() AND NOW() + INTERVAL '7 days'
 ORDER BY t.deadline ASC;
 ```
