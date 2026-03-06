@@ -121,21 +121,21 @@ curl -X POST http://172.17.0.2:11434/api/embeddings \
 # Returns: {"embedding": [0.123, 0.456, ...], ...}
 ```
 
-**Haystack Ingest (manual example):**
+**Haystack Ingest (correct API):**
 ```bash
-curl -X POST http://127.0.0.1:8000/documents \
+curl -X POST http://127.0.0.1:8000/documents/index \
   -H "Content-Type: application/json" \
   -d '{
     "documents": [
       {
+        "content": "Deploy docker-pipeline by friday. Owner: john. Priority: high",
         "meta": {
           "source": "meeting",
           "project": "docker-pipeline",
           "rag_group": "AiPilots",
           "rag_tag": "docker-pipeline",
           "task_id": 123
-        },
-        "content": "Deploy docker-pipeline by friday. Owner: john. Priority: high"
+        }
       }
     ]
   }'
@@ -163,18 +163,16 @@ curl -X POST http://127.0.0.1:8000/documents \
 ./query.sh "Who is responsible for openclaw-subagents?" openclaw-subagents
 ```
 
-**Haystack Query (manual example):**
+**Haystack Search (correct API):**
 ```bash
-curl -X POST http://127.0.0.1:8000/query \
+curl -X POST http://127.0.0.1:8000/documents/search \
   -H "Content-Type: application/json" \
   -d '{
-    "queries": ["What are the next milestones for trading-playground?"],
-    "filters": {
-      "field": "meta.rag_tag",
-      "operator": "==",
-      "value": "trading-playground"
-    }
+    "query": "What are the next milestones for trading-playground?",
+    "top_k": 5
   }'
+# Returns: list of matching documents with content + meta
+# Filter by project by checking meta.rag_tag in results
 ```
 
 **Postgres Query (manual example):**
@@ -224,23 +222,44 @@ ORDER BY t.deadline ASC;
 
 ---
 
-## Infrastructure Endpoints (Read From CONFIG.md)
+## Haystack Service (External — Do Not Manage)
 
-**Postgres:**
-- Connection: `docker exec postgres-pgvector-db-1 psql -U andrei -d vectordb`
-- Schema: `ringorag` (contains projects, tasks, events, embeddings_log)
-- Tables: projects, tasks, events, embeddings_log
+Ringorag is a **consumer** of the existing Haystack service. It does NOT configure, restart, or manage Haystack. It only calls its API.
 
-**Ollama Embeddings:**
-- Endpoint: `http://172.17.0.2:11434/api/embeddings`
-- Model: `all-minilm:latest`
-- Dimension: 384
+**Haystack is already running** at `http://127.0.0.1:8000` — managed independently via Portainer (stack ID 50).
 
-**Haystack RAG:**
-- Health: `curl http://127.0.0.1:8000/health`
-- Query: `POST http://127.0.0.1:8000/query`
-- Ingest: `POST http://127.0.0.1:8000/documents`
-- Document group: `AiPilots` (team-wide RAG infrastructure)
+**Real API endpoints (verified):**
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/health` | GET | Check service status, doc count, embed model |
+| `/documents/count` | GET | Count indexed documents |
+| `/documents/index` | POST | Ingest new documents |
+| `/documents/search` | POST | Semantic search (query + top_k) |
+| `/documents` | DELETE | Remove documents |
+
+**Index request body:** `{ "documents": [{ "content": "...", "meta": { ... } }] }`
+**Search request body:** `{ "query": "...", "top_k": 5 }`
+
+The Haystack service handles all embedding internally (it uses Ollama `all-minilm:latest` directly). Ringorag does NOT need to call Ollama separately for Haystack ingestion — only for Postgres vector similarity classification.
+
+**Note:** Haystack's `/documents/search` returns all matching docs regardless of project. Ringorag must filter results by `meta.rag_tag` to scope to a specific project.
+
+## Infrastructure Endpoints
+
+**Postgres (ringorag schema):**
+- Host: `172.21.0.2`, user: `andrei`, db: `vectordb`, password: `PostgressGreenCat1!`
+- Python: `psycopg2.connect(host='172.21.0.2', user='andrei', dbname='vectordb', password='PostgressGreenCat1!')`
+- Schema: `ringorag` — tables: `projects`, `tasks`, `events`, `embeddings_log`
+
+**Ollama Embeddings (for Postgres classification only):**
+- `POST http://172.17.0.2:11434/api/embeddings` — `{"model":"all-minilm:latest","prompt":"<text>"}`
+- Returns: `{"embedding": [...]}` — 384 dimensions
+
+**Haystack (external service — consume only):**
+- Base URL: `http://127.0.0.1:8000`
+- Ingest: `POST /documents/index` — `{"documents":[{"content":"...","meta":{...}}]}`
+- Search: `POST /documents/search` — `{"query":"...","top_k":5}`
+- Health: `GET /health`
 
 ---
 
