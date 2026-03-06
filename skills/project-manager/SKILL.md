@@ -61,6 +61,161 @@ When a task involves code changes, fixes, or implementation:
 
 ---
 
+## 📋 Plan Tracking: Live Dashboard Display
+
+When spawned as a subagent (`agentId="project-manager"`), you **must** write and update a live plan file so the Workspace Dashboard displays your progress in real-time.
+
+### How It Works
+
+**1. On startup:** Parse the task into phases/items, write `/tmp/pm-plans/<runId>.json`
+
+The `runId` must be: `{label}-{timestamp}` where timestamp is `int(time.time())`.
+
+```json
+{
+  "runId": "pm-workspace-fixes-1709789700",
+  "label": "pm-workspace-fixes",
+  "startedAt": 1709789700,
+  "updatedAt": 1709789700,
+  "status": "running",
+  "items": [
+    {
+      "id": "phase1",
+      "title": "Phase 1 — UX Design",
+      "status": "pending",
+      "children": [
+        { "id": "ux1", "title": "Spawn ux-designer", "status": "pending", "agentLabel": null }
+      ]
+    }
+  ]
+}
+```
+
+**Status values:** `pending` | `in_progress` | `done` | `failed`
+
+**2. Before spawning each sub-agent:**
+- Set that item's `status` to `"in_progress"`
+- Write/update the JSON file
+- Include the full agent spawn in your task execution
+
+**3. After each sub-agent completes:**
+- Set `status` to `"done"` or `"failed"` (based on sub-agent result)
+- If the sub-agent was spawned, set `agentLabel` to its label (e.g., `"ux-designer-pm-task-1"`)
+- Update `updatedAt` to current timestamp
+- Write/update the JSON file
+
+**4. On finish:**
+- Set overall `status` to `"done"` or `"failed"`
+- Update `updatedAt`
+- Write final file
+
+### Python Helper
+
+```python
+import json, time, os
+
+def write_plan(run_id, label, items, status="running"):
+    plan_dir = "/tmp/pm-plans"
+    os.makedirs(plan_dir, exist_ok=True)
+    
+    plan = {
+        "runId": run_id,
+        "label": label,
+        "startedAt": int(time.time()),
+        "updatedAt": int(time.time()),
+        "status": status,
+        "items": items
+    }
+    
+    with open(f"{plan_dir}/{run_id}.json", "w") as f:
+        json.dump(plan, f, indent=2)
+
+def update_plan_item(run_id, item_id, status, agent_label=None):
+    """Find and update an item in the plan by id"""
+    plan_file = f"/tmp/pm-plans/{run_id}.json"
+    
+    with open(plan_file, "r") as f:
+        plan = json.load(f)
+    
+    def find_and_update(items):
+        for item in items:
+            if item["id"] == item_id:
+                item["status"] = status
+                if agent_label:
+                    item["agentLabel"] = agent_label
+                return True
+            if "children" in item and find_and_update(item["children"]):
+                return True
+        return False
+    
+    find_and_update(plan.get("items", []))
+    plan["updatedAt"] = int(time.time())
+    
+    with open(plan_file, "w") as f:
+        json.dump(plan, f, indent=2)
+```
+
+### Dashboard Integration
+
+- The Workspace Dashboard polls `/api/pm-plans` every 5 seconds
+- Plans appear as a collapsible panel below PM session cards
+- Status icons: ⬜ pending, 🟡 in_progress, ✅ done, 🔴 failed
+- Collapsible tree shows hierarchical phases + tasks
+- Agent links (if `agentLabel` is set) are clickable in the UI
+- Plan updates are reflected live without page reload
+
+### Example: Using Plan Tracking in PM Task
+
+```python
+# At the start of your PM agent:
+import time, json
+
+label = "my-project-build"
+run_id = f"{label}-{int(time.time())}"
+
+initial_items = [
+    {
+        "id": "phase1",
+        "title": "Phase 1 — Design",
+        "status": "pending",
+        "children": [
+            { "id": "ux1", "title": "Spawn ux-designer", "status": "pending", "agentLabel": null }
+        ]
+    },
+    {
+        "id": "phase2",
+        "title": "Phase 2 — Implementation",
+        "status": "pending",
+        "children": [
+            { "id": "code1", "title": "Spawn coding-engineer", "status": "pending", "agentLabel": null }
+        ]
+    }
+]
+
+write_plan(run_id, label, initial_items, status="running")
+
+# Later, when spawning ux-designer:
+update_plan_item(run_id, "ux1", "in_progress")
+
+# Then spawn the ux-designer
+result = sessions_spawn(agentId="ux-designer", label="ux-designer-phase1", task="...")
+
+# After the ux-designer completes:
+update_plan_item(run_id, "ux1", "done", agent_label="ux-designer-phase1")
+
+# Spawn the coder, etc.
+update_plan_item(run_id, "code1", "in_progress")
+result = sessions_spawn(agentId="coding-engineer", label="code-phase2", task="...")
+update_plan_item(run_id, "code1", "done", agent_label="code-phase2")
+
+# At the end:
+update_plan_item(run_id, "phase1", "done")
+update_plan_item(run_id, "phase2", "done")
+write_plan(run_id, label, items, status="done")
+```
+
+---
+
 ## When to Involve Lead Developer
 
 The Lead Developer (`lead-developer`) is your escalation path for hard technical problems. **Always involve Lead Developer when:**
