@@ -356,7 +356,9 @@ body{font:13.5px/1.4 var(--font);background:var(--bg);color:var(--text);display:
       <option value="">Select a group...</option>
     </select>
     <label style="display:block;margin-bottom:8px;font-size:12px;color:var(--muted)">Project Name</label>
-    <input id="newProjectInput" type="text" placeholder="Project Name" style="width:100%;padding:8px;border:1px solid var(--border);border-radius:4px;margin-bottom:16px;font-size:13px">
+    <input id="newProjectInput" type="text" placeholder="Project Name" style="width:100%;padding:8px;border:1px solid var(--border);border-radius:4px;margin-bottom:12px;font-size:13px">
+    <label style="display:block;margin-bottom:8px;font-size:12px;color:var(--muted)">Description (optional)</label>
+    <textarea id="newProjectDesc" placeholder="Brief description of this project..." style="width:100%;padding:8px;border:1px solid var(--border);border-radius:4px;margin-bottom:16px;font-size:13px;resize:vertical;min-height:60px"></textarea>
     <div style="display:flex;gap:8px;justify-content:flex-end">
       <button onclick="closeNewProjectModal()" style="padding:8px 16px;background:var(--border);border:none;border-radius:4px;cursor:pointer">Cancel</button>
       <button onclick="createNewProject()" style="padding:8px 16px;background:var(--success);color:#fff;border:none;border-radius:4px;cursor:pointer">Create</button>
@@ -364,8 +366,21 @@ body{font:13.5px/1.4 var(--font);background:var(--bg);color:var(--text);display:
   </div>
 </div>
 
-<script>
-const S = {user:null, groups:[], projectId:null, projectName:'', groupName:'', isAdmin:false};
+<!-- Edit Project Modal -->
+<div id="editProjectModal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;align-items:center;justify-content:center">
+  <div style="background:#fff;border-radius:8px;padding:24px;width:400px;box-shadow:0 20px 25px rgba(0,0,0,0.15)">
+    <h3 style="margin-bottom:16px">Edit Project</h3>
+    <input type="hidden" id="editProjectId">
+    <label style="display:block;margin-bottom:8px;font-size:12px;color:var(--muted)">Project Name</label>
+    <input id="editProjectName" type="text" style="width:100%;padding:8px;border:1px solid var(--border);border-radius:4px;margin-bottom:12px;font-size:13px">
+    <label style="display:block;margin-bottom:8px;font-size:12px;color:var(--muted)">Description</label>
+    <textarea id="editProjectDesc" style="width:100%;padding:8px;border:1px solid var(--border);border-radius:4px;margin-bottom:16px;font-size:13px;resize:vertical;min-height:60px"></textarea>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button onclick="closeEditProjectModal()" style="padding:8px 16px;background:var(--border);border:none;border-radius:4px;cursor:pointer">Cancel</button>
+      <button onclick="saveEditProject()" style="padding:8px 16px;background:var(--p);color:#fff;border:none;border-radius:4px;cursor:pointer">Save</button>
+    </div>
+  </div>
+</div>
 
 async function api(url, opts={}) {
   const r = await fetch(url, {headers:{'Content-Type':'application/json'}, ...opts});
@@ -449,9 +464,10 @@ function closeNewProjectModal() {
 async function createNewProject() {
   const groupId = parseInt(document.getElementById('newProjectGroupSelect').value);
   const name = document.getElementById('newProjectInput').value.trim();
+  const description = document.getElementById('newProjectDesc').value.trim();
   if (!groupId || !name) { showToast('Select group and enter project name', 'error'); return; }
   try {
-    const result = await api('/api/projects', { method: 'POST', body: JSON.stringify({ group_id: groupId, name }) });
+    const result = await api('/api/projects', { method: 'POST', body: JSON.stringify({ group_id: groupId, name, description }) });
     showToast(`Project "${name}" created`, 'success');
     closeNewProjectModal();
     fetchTree();
@@ -576,7 +592,9 @@ function renderTree(groups) {
     el.appendChild(gDiv);
     const ch = gDiv.querySelector('.group-children');
     g.projects.forEach(p => {
-      ch.innerHTML += `<div class="tree-row tree-indent1 proj-row" data-pid="${p.id}" data-gname="${esc(g.name)}" data-pname="${esc(p.name)}" onclick="selectProject(${p.id},'${esc(g.name)}','${esc(p.name)}',this)" ondragover="event.preventDefault();this.classList.add('drop-target')" ondragleave="this.classList.remove('drop-target')" ondrop="onDocDrop(event,${p.id},'${esc(p.name)}')">\n        <span class=chevron>▶</span>\n        <span>📂 ${esc(p.name)}</span>\n        <span class=badge>${(p.documents||[]).length}</span>\n      </div><div class="proj-docs" data-pid-docs="${p.id}" style=display:none></div>`;
+      const descSnippet = p.description ? `<div style="font-size:11px;color:var(--muted);padding:2px 12px 4px 44px;line-height:1.3">${esc(p.description.slice(0,100))}${p.description.length>100?'…':''}</div>` : '';
+      const editBtn = `<button onclick="event.stopPropagation();showEditProjectModal(${p.id},'${esc(p.name)}','${esc(p.description||'')}')" title="Edit" style="background:none;border:none;cursor:pointer;font-size:12px;padding:1px 4px;color:var(--muted);flex-shrink:0">✏️</button>`;
+      ch.innerHTML += `<div class="tree-row tree-indent1 proj-row" data-pid="${p.id}" data-gname="${esc(g.name)}" data-pname="${esc(p.name)}" onclick="selectProject(${p.id},'${esc(g.name)}','${esc(p.name)}',this)" ondragover="event.preventDefault();this.classList.add('drop-target')" ondragleave="this.classList.remove('drop-target')" ondrop="onDocDrop(event,${p.id},'${esc(p.name)}')">\n        <span class=chevron>▶</span>\n        <span style="flex:1">📂 ${esc(p.name)}</span>\n        ${editBtn}\n        <span class=badge>${(p.documents||[]).length}</span>\n      </div>${descSnippet}<div class="proj-docs" data-pid-docs="${p.id}" style=display:none></div>`;
     });
   });
 }
@@ -697,6 +715,45 @@ async function uploadFiles(files) {
 }
 
 // ── Search ────────────────────────────────────────────────────────────────
+// BUG FIX #2: Navigate to document from search results
+async function navigateToDoc(docId, projectId) {
+  if (!docId) return;
+  
+  // Find project info in tree for selectProject call
+  let projectName = 'Unknown';
+  let groupName = 'Unknown';
+  for (const group of S.groups) {
+    const project = (group.projects || []).find(p => p.id === projectId);
+    if (project) {
+      projectName = project.name;
+      groupName = group.name;
+      break;
+    }
+  }
+  
+  // Navigate to project if different from current
+  if (projectId !== S.projectId) {
+    // Find and click the project row to expand tree
+    const projRow = document.querySelector(`.proj-row[data-pid="${projectId}"]`);
+    if (projRow) {
+      selectProject(projectId, groupName, projectName, projRow);
+    }
+  }
+  
+  // Show document detail panel
+  const docRow = document.querySelector(`tr[onclick*="showDetail('${docId}"]`);
+  if (docRow) {
+    showDetail(docId, docRow);
+  } else {
+    // If row not in DOM yet, fetch documents first then show detail
+    await fetchDocuments(projectId);
+    showDetail(docId, null);
+  }
+  
+  // Show project view (close search)
+  showView('project');
+}
+
 async function doSearch() {
   const topInput = document.getElementById('search-input');
   const qInput = document.getElementById('search-query');
@@ -720,10 +777,10 @@ async function doSearch() {
       return;
     }
     document.getElementById('search-results').innerHTML = results.map(r=>`
-      <div class=result-card>
+      <div class=result-card onclick="navigateToDoc('${r.doc_uuid||''}', ${r.project_id||'null'})" style="cursor:pointer">
         <div class=result-score-bar style="width:${Math.round((r.score||0)*100)}%"></div>
-        <div class=result-title>${esc(r.filename||r.meta?.filename||'Unknown')}</div>
-        <div class=result-meta>Score: ${((r.score||0)*100).toFixed(0)}% · Project ID: ${r.project_id||r.meta?.project_id||'-'}</div>
+        <div class=result-title>${esc(r.filename||'Unknown')}</div>
+        <div class=result-meta>Score: ${((r.score||0)*100).toFixed(0)}% · Project ID: ${r.project_id||'-'}</div>
         <div class=result-snippet>${esc((r.content||'').slice(0,300))}</div>
       </div>`).join('');
   } catch(e) {
@@ -766,9 +823,79 @@ async function loadAdminUsers() {
       <button class="btn btn-primary" onclick="createUser()">Add User</button>
     </div>
     <table class=tbl>
-      <thead><tr><th>ID</th><th>Username</th><th>Role</th><th>Groups</th><th>Actions</th></tr></thead>
-      <tbody>${(d.users||[]).map(u=>`<tr>\n        <td style="color:var(--muted)">${u.id}</td>\n        <td style="font-weight:500">${esc(u.username)}</td>\n        <td><span class="chip ${u.is_admin?'chip-blue':'chip-green'}">${u.is_admin?'Admin':'User'}</span></td>\n        <td><span style="font-size:12px">${(u.groups||[]).map(g=>esc(g.name)).join(', ')||'-'}</span></td>\n        <td style="display:flex;gap:6px;flex-wrap:wrap">\n          <select id="grp-sel-${u.id}" style="font-size:12px;padding:3px 6px;border:1px solid var(--border);border-radius:4px">\n            ${allGroups.map(g=>`<option value=${g.id}>${esc(g.name)}</option>`).join('')}\n          </select>\n          <button class="btn btn-outline" style="padding:3px 8px;font-size:11px" onclick="addUserToGroup(${u.id})">+ Group</button>\n          <button class="btn btn-danger" style="padding:3px 8px;font-size:11px" onclick="deleteUser(${u.id},this)">Del</button>\n        </td>\n      </tr>`).join('')}</tbody>
+      <thead><tr><th>ID</th><th>Username</th><th>Role</th><th>API Key</th><th>Groups</th><th>Actions</th></tr></thead>
+      <tbody>${(d.users||[]).map(u=>{
+        const maskedKey = maskApiKey(u.api_key);
+        return `<tr>
+        <td style="color:var(--muted)">${u.id}</td>
+        <td style="font-weight:500">${esc(u.username)}</td>
+        <td><span class="chip ${u.is_admin?'chip-blue':'chip-green'}">${u.is_admin?'Admin':'User'}</span></td>
+        <td>
+          <div style="display:flex;gap:6px;align-items:center">
+            <code id="key-${u.id}" style="font-family:Monaco,monospace;font-size:11px;background:var(--sidebar);padding:2px 6px;border-radius:3px;user-select:all" data-full="${esc(u.api_key)}" data-masked="${maskedKey}">${maskedKey}</code>
+            <button style="background:none;border:none;cursor:pointer;font-size:12px;padding:2px 4px" title="Reveal/Hide" onclick="toggleRevealKey(${u.id})">👁</button>
+            <button style="background:none;border:none;cursor:pointer;font-size:12px;padding:2px 4px" title="Copy to clipboard" onclick="copyApiKey(${u.id})">📋</button>
+            <button style="background:none;border:none;cursor:pointer;font-size:12px;padding:2px 4px" title="Regenerate" onclick="regenerateApiKey(${u.id},'${esc(u.username)}')" >🔄</button>
+          </div>
+        </td>
+        <td><span style="font-size:12px">${(u.groups||[]).map(g=>esc(g.name)).join(', ')||'-'}</span></td>
+        <td style="display:flex;gap:6px;flex-wrap:wrap">
+          <select id="grp-sel-${u.id}" style="font-size:12px;padding:3px 6px;border:1px solid var(--border);border-radius:4px">
+            ${allGroups.map(g=>`<option value=${g.id}>${esc(g.name)}</option>`).join('')}
+          </select>
+          <button class="btn btn-outline" style="padding:3px 8px;font-size:11px" onclick="addUserToGroup(${u.id})">+ Group</button>
+          <button class="btn btn-danger" style="padding:3px 8px;font-size:11px" onclick="deleteUser(${u.id},this)">Del</button>
+        </td>
+      </tr>`;
+      }).join('')}</tbody>
     </table>`;
+}
+
+function maskApiKey(key) {
+  if (!key) return '(no key)';
+  if (key.length < 6) return '•'.repeat(key.length);
+  return '•'.repeat(key.length - 6) + key.slice(-6);
+}
+
+function toggleRevealKey(uid) {
+  const el = document.getElementById('key-' + uid);
+  if (!el) return;
+  const isRevealed = el.textContent === el.dataset.full;
+  el.textContent = isRevealed ? el.dataset.masked : el.dataset.full;
+}
+
+async function copyApiKey(uid) {
+  const el = document.getElementById('key-' + uid);
+  if (!el) return;
+  const fullKey = el.dataset.full;
+  try {
+    await navigator.clipboard.writeText(fullKey);
+    showToast('API key copied to clipboard', 'success');
+  } catch (e) {
+    showToast('Failed to copy: ' + e.message, 'error');
+  }
+}
+
+async function regenerateApiKey(uid, username) {
+  if (!confirm(`Regenerate API key for "${username}"? This will invalidate the current key.`)) return;
+  
+  try {
+    const result = await api(`/api/admin/users/${uid}/regenerate-api-key`, { method: 'POST' });
+    const newKey = result.api_key;
+    
+    // Update the display
+    const el = document.getElementById('key-' + uid);
+    if (el) {
+      const masked = maskApiKey(newKey);
+      el.dataset.full = newKey;
+      el.dataset.masked = masked;
+      el.textContent = masked;
+    }
+    
+    showToast('API key regenerated!', 'success');
+  } catch (e) {
+    showToast('Regenerate failed: ' + e.message, 'error');
+  }
 }
 
 async function createUser() {
@@ -900,6 +1027,31 @@ async function onDocDrop(e,projectId,projectName){
 // ── Init ──────────────────────────────────────────────────────────────────
 function esc(s){ const d=document.createElement('div'); d.textContent=String(s||''); return d.innerHTML; }
 
+// ── Edit Project Modal ────────────────────────────────────────────────────
+function showEditProjectModal(pid, name, desc) {
+  document.getElementById('editProjectId').value = pid;
+  document.getElementById('editProjectName').value = name;
+  document.getElementById('editProjectDesc').value = desc;
+  document.getElementById('editProjectModal').style.display = 'flex';
+}
+function closeEditProjectModal() {
+  document.getElementById('editProjectModal').style.display = 'none';
+}
+async function saveEditProject() {
+  const pid = document.getElementById('editProjectId').value;
+  const name = document.getElementById('editProjectName').value.trim();
+  const description = document.getElementById('editProjectDesc').value.trim();
+  if (!name) { showToast('Name required', 'error'); return; }
+  try {
+    await api('/api/projects/' + pid, { method: 'PUT', body: JSON.stringify({ name, description }) });
+    showToast('Project updated', 'success');
+    closeEditProjectModal();
+    fetchTree();
+  } catch (e) {
+    showToast('Update failed: ' + e.message, 'error');
+  }
+}
+
 async function init() {
   const me = await api('/api/me');
   S.user = me; S.isAdmin = me.is_admin;
@@ -968,14 +1120,14 @@ def api_tree(request: Request):
     groups = [dict(r) for r in cur.fetchall()]
     result = []
     for g in groups:
-        cur.execute("""SELECT DISTINCT p.id, p.name FROM rag_projects p
+        cur.execute("""SELECT DISTINCT p.id, p.name, p.description FROM rag_projects p
             LEFT JOIN rag_project_groups pg ON pg.project_id=p.id
             WHERE pg.group_id=%s ORDER BY p.name""", (g["id"],))
         projects = []
         for p in cur.fetchall():
             cur.execute("SELECT doc_id, filename, chunk_count, indexed, indexed_at FROM rag_documents WHERE project_id=%s ORDER BY indexed_at DESC", (p["id"],))
             docs = [dict(d) for d in cur.fetchall()]
-            projects.append({"id": p["id"], "name": p["name"], "documents": docs})
+            projects.append({"id": p["id"], "name": p["name"], "description": p.get("description", ""), "documents": docs})
         g["projects"] = projects
         result.append(g)
     conn.close()
@@ -1021,9 +1173,9 @@ def api_projects(request: Request, group_id: Optional[int] = None):
     if not user: return JSONResponse({"error": "unauthorized"}, 401)
     conn = get_conn(); cur = conn.cursor()
     if group_id:
-        cur.execute("SELECT p.id, p.name, p.created FROM rag_projects p JOIN rag_project_groups pg ON pg.project_id=p.id WHERE pg.group_id=%s ORDER BY p.name", (group_id,))
+        cur.execute("SELECT p.id, p.name, p.description, p.created FROM rag_projects p JOIN rag_project_groups pg ON pg.project_id=p.id WHERE pg.group_id=%s ORDER BY p.name", (group_id,))
     else:
-        cur.execute("SELECT id, name, created FROM rag_projects ORDER BY name")
+        cur.execute("SELECT id, name, description, created FROM rag_projects ORDER BY name")
     projects = [dict(r) for r in cur.fetchall()]
     conn.close()
     return JSONResponse(serial({"projects": projects}))
@@ -1034,13 +1186,27 @@ async def create_project(request: Request):
     if not user or not user["is_admin"]: return JSONResponse({"error": "forbidden"}, 403)
     body = await request.json()
     name = body.get("name","").strip(); gid = body.get("group_id")
+    description = body.get("description", "").strip()
     if not name or not gid: return JSONResponse({"error": "name and group_id required"}, 400)
     conn = get_conn(); cur = conn.cursor()
-    cur.execute("INSERT INTO rag_projects(name) VALUES(%s) RETURNING id", (name,))
+    cur.execute("INSERT INTO rag_projects(name, description) VALUES(%s, %s) RETURNING id", (name, description))
     pid = cur.fetchone()["id"]
     cur.execute("INSERT INTO rag_project_groups(project_id,group_id) VALUES(%s,%s) ON CONFLICT DO NOTHING", (pid, gid))
     conn.commit(); conn.close()
-    return JSONResponse({"id": pid, "name": name})
+    return JSONResponse({"id": pid, "name": name, "description": description})
+
+@app.put("/api/projects/{pid}")
+async def update_project(pid: int, request: Request):
+    user = get_user(request)
+    if not user or not user["is_admin"]: return JSONResponse({"error": "forbidden"}, 403)
+    body = await request.json()
+    name = body.get("name", "").strip()
+    description = body.get("description", "").strip()
+    if not name: return JSONResponse({"error": "name required"}, 400)
+    conn = get_conn(); cur = conn.cursor()
+    cur.execute("UPDATE rag_projects SET name=%s, description=%s WHERE id=%s", (name, description, pid))
+    conn.commit(); conn.close()
+    return JSONResponse({"ok": True})
 
 @app.delete("/api/projects/{pid}")
 def delete_project(pid: int, request: Request):
@@ -1166,7 +1332,7 @@ async def api_search(request: Request):
     top_k = body.get("top_k", 5)
     if not query: return JSONResponse({"results": []})
     try:
-        r = requests.post(f"{HAYSTACK}/documents/search", json={"query": query, "top_k": top_k}, headers=haystack_headers(user), timeout=20)
+        r = requests.post(f"{HAYSTACK}/documents/search", json={"query": query, "top_k": top_k}, timeout=20)
         r.raise_for_status()
         raw = r.json()
         results = []
@@ -1174,8 +1340,15 @@ async def api_search(request: Request):
         for hit in raw.get("results", []):
             meta = hit.get("meta", {})
             pid = meta.get("project_id")
+            doc_uuid = meta.get("doc_uuid")
             if pids is not None and pid not in pids: continue
-            results.append({"content": hit.get("content",""), "score": hit.get("score",0), "filename": meta.get("filename",""), "project_id": pid})
+            results.append({
+                "content": hit.get("content",""),
+                "score": hit.get("score",0),
+                "filename": meta.get("filename",""),
+                "project_id": pid,
+                "doc_uuid": doc_uuid
+            })
         return JSONResponse({"results": results})
     except Exception as e:
         return JSONResponse({"results": [], "error": str(e)})
@@ -1363,7 +1536,7 @@ def admin_users(request: Request):
     user = get_user(request)
     if not user or not user["is_admin"]: return JSONResponse({"error": "forbidden"}, 403)
     conn = get_conn(); cur = conn.cursor()
-    cur.execute("""SELECT u.id, u.username, u.is_admin, u.created,
+    cur.execute("""SELECT u.id, u.username, u.is_admin, u.api_key, u.created,
         COALESCE(json_agg(json_build_object('id',g.id,'name',g.name)) FILTER (WHERE g.id IS NOT NULL), '[]') AS groups
         FROM rag_users u
         LEFT JOIN rag_user_groups_new ug ON ug.user_id=u.id
@@ -1415,3 +1588,56 @@ async def assign_user_groups(uid: int, request: Request):
         cur.execute("DELETE FROM rag_user_groups_new WHERE user_id=%s AND group_id=%s", (uid, gid))
     conn.commit(); conn.close()
     return JSONResponse({"ok": True})
+
+# ── API Key Management (Admin Only) ────────────────────────────────────────
+
+@app.post("/api/admin/users/{uid}/regenerate-api-key")
+def regenerate_api_key(uid: int, request: Request):
+    """Generate a new random 32-hex API key for a user (admin only)."""
+    user = get_user(request)
+    if not user or not user["is_admin"]: return JSONResponse({"error": "forbidden"}, 403)
+    
+    # Generate new 32-char hex key (128 bits of entropy)
+    new_key = hashlib.sha256(os.urandom(32)).hexdigest()[:32]
+    
+    conn = get_conn(); cur = conn.cursor()
+    try:
+        cur.execute("UPDATE rag_users SET api_key=%s WHERE id=%s", (new_key, uid))
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        conn.close()
+        return JSONResponse({"error": f"database error: {str(e)}"}, 500)
+    conn.close()
+    
+    return JSONResponse({"api_key": new_key})
+
+@app.post("/api/admin/users/{uid}/set-api-key")
+async def set_api_key(uid: int, request: Request):
+    """Set API key manually (admin only). Validates: non-empty, unique, max 64 chars."""
+    user = get_user(request)
+    if not user or not user["is_admin"]: return JSONResponse({"error": "forbidden"}, 403)
+    
+    body = await request.json()
+    api_key = body.get("api_key", "").strip()
+    
+    if not api_key:
+        return JSONResponse({"error": "api_key cannot be empty"}, 400)
+    if len(api_key) > 64:
+        return JSONResponse({"error": "api_key must be max 64 characters"}, 400)
+    
+    conn = get_conn(); cur = conn.cursor()
+    try:
+        cur.execute("UPDATE rag_users SET api_key=%s WHERE id=%s", (api_key, uid))
+        conn.commit()
+    except psycopg2.IntegrityError:
+        conn.rollback()
+        conn.close()
+        return JSONResponse({"error": "api_key already in use (must be unique)"}, 409)
+    except Exception as e:
+        conn.rollback()
+        conn.close()
+        return JSONResponse({"error": f"database error: {str(e)}"}, 500)
+    conn.close()
+    
+    return JSONResponse({"api_key": api_key})

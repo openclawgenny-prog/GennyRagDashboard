@@ -42,7 +42,7 @@
 Projects are owned by the RAG Dashboard. On every invocation, load them fresh:
 
 ```sql
-SELECT p.id, p.name, pg.group_id, g.name as group_name
+SELECT p.id, p.name, p.description, g.name as group_name
 FROM public.rag_projects p
 JOIN public.rag_project_groups pg ON pg.project_id = p.id
 JOIN public.rag_groups g ON g.id = pg.group_id
@@ -81,7 +81,7 @@ Never hardcode project names. Never create or delete projects — that's the Das
 **Process:**
 1. **Load projects:** Query `public.rag_projects` (see Projects Source above)
 2. **Embed:** Call Ollama to generate vector embedding of input text
-3. **Classify:** If project not specified, use cosine similarity against project names/descriptions to pick best match (threshold 0.5). If no clear match, ask user.
+3. **Classify:** If project not specified, embed the input text and embed each project's `description` (or fall back to project `name` if description is empty). Pick the project with highest cosine similarity. Threshold: 0.5. If no clear match, ask user.
 4. **Extract:** Parse out tasks, deadlines, owners, status
    - Use keywords: "deadline", "due", "owner:", "responsible", "TODO", etc.
 4. **Store:** Insert into Postgres tasks + embeddings_log
@@ -155,10 +155,11 @@ curl -X POST http://127.0.0.1:8000/documents/index \
 
 **Process:**
 1. **Parse:** Extract project filter (if given) and question
-2. **RAG Query:** POST question to Haystack `/query` endpoint with project filter (group: AiPilots, tag: project_name)
-3. **SQL Supplement:** Query Postgres for structured data (tasks, events, owners)
-4. **Synthesize:** Combine Haystack results with SQL findings
-5. **Return:** Answer with sources and confidence
+2. **Scope:** If no project is specified, embed the question and compare against each project's `description` (or `name` if description is empty) via cosine similarity. Use the best-matching project (above threshold 0.5) to narrow scope. Include the matched project description in the Haystack search context.
+3. **RAG Query:** POST question to Haystack `/query` endpoint with project filter (group: AiPilots, tag: project_name)
+4. **SQL Supplement:** Query Postgres for structured data (tasks, events, owners)
+5. **Synthesize:** Combine Haystack results with SQL findings
+6. **Return:** Answer with sources and confidence
 
 **Command:** `./query.sh "<question>" [project_name]`
 
