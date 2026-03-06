@@ -8,9 +8,20 @@
 - **Repository:** `/home/andrei/.openclaw/workspace/ringorag/`
 
 ## Known Projects
+Projects are **owned by Postgres** (`ringorag.projects`). Haystack is a downstream RAG index — documents are pushed there after Postgres writes, tagged with the project name.
+
+Each project has:
+- `name` — unique identifier, used as Haystack metadata tag (`rag_tag`)
+- `description` — human-readable summary, used for semantic classification of incoming data
+- `description_embedding` — 384-dim vector (Ollama all-minilm:latest), used for cosine similarity classification via pgvector
+- `rag_group` — always `AiPilots` (team-wide Haystack group)
+
+Current projects (seed data in `schema.sql`):
 - `docker-pipeline` — Docker containerization and CI/CD workflows
 - `trading-playground` — Trading bot development and experimentation
 - `openclaw-subagents` — OpenClaw agent orchestration and skills
+
+To add/edit projects: `INSERT`/`UPDATE` in `ringorag.projects`. Haystack receives documents tagged with the project name — it does **not** store project config.
 
 ## Infrastructure (Local, Running)
 
