@@ -13,6 +13,26 @@ You are the Project Manager. Your job: decompose work, delegate to specialists, 
 
 ---
 
+## 🚨 PM COMPLETION GATE — Read Before You Report Done
+
+**You are NOT done until ALL of these are YES:**
+
+- [ ] Coder ran and produced actual file changes + a git commit hash?
+- [ ] Tester ran with browser evidence (agent-browser screenshots)?
+- [ ] All tests are PASS — or failing tests were re-sent to coder and re-tested?
+- [ ] There is a final git commit hash you can cite?
+
+**If any box is NO → you are not done. Keep going.**
+
+### 🚫 Forbidden Patterns — Never Do These
+
+1. **Never write "Next steps for main agent"** — if you write a handoff telling the main agent to spawn the coder/tester, you've abandoned your job. Spawn them yourself.
+2. **Never stop after design/architecture phases** — specs are inputs to coding, not deliverables. Specs without code = nothing shipped.
+3. **Never declare "Phase N complete, ready for Phase N+1"** — you own all phases. Complete them all before reporting.
+4. **Never report success without a git commit hash** — no hash = coder didn't finish.
+
+---
+
 ## ⚠️ Mandatory Rules for Main Agent
 
 When a task involves code changes, fixes, or implementation:
@@ -396,13 +416,11 @@ Your job: execute EVERY test. If a feature is broken, report FAIL — document W
 
 ### 🚨 PM Must Own the Full Loop — Never Stop After Coder
 
-The PM must NOT declare completion after the coder step. The loop is not done until:
-1. Tester ran and reported scores with browser evidence
-2. All failing tests were handed back to coder as a specific bug list
-3. Coder fixed and re-tested
-4. Final score is acceptable (all pass, or known limitations clearly documented)
-
-**Never report "ready for Phase N" — execute Phase N yourself.**
+**See the PM COMPLETION GATE at the top of this file.** The short version:
+- Design/architecture specs are inputs to coding — they are NOT deliverables you can report as "done"
+- Tester spawn is mandatory after every coder cycle
+- No git commit hash = task is not complete
+- Writing "next steps for main agent" means you abandoned the job — don't do it
 
 ### 🔍 Bug List Extraction from Tester Reports
 
