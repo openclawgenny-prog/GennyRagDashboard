@@ -20,7 +20,8 @@
 - **Schema:** `ringorag` (contains: projects, tasks, events, embeddings_log)
 - **User:** `andrei`
 - **Password:** (none)
-- **Connection Command:** `docker exec postgres-pgvector-db-1 psql -U andrei -d vectordb`
+- **Password:** `PostgressGreenCat1!`
+- **Connection:** `psycopg2.connect(host='172.21.0.2', user='andrei', dbname='vectordb', password='PostgressGreenCat1!')`
 - **Schema location:** `schema.sql` (in this repo)
 - **Tables:** projects, tasks, events, embeddings_log
 - **Vector column:** tasks.content_embedding (384-dim via pgvector)
