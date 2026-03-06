@@ -381,6 +381,43 @@ Before accepting a tester report as PASS:
 3. **Re-run failed frontend tests yourself** — use agent-browser to screenshot the app and verify the UI state matches the expected outcome.
 4. **Backend-only pass ≠ feature complete** — if a task has both backend + frontend components, both must be verified. A working API endpoint with no UI wiring is NOT done.
 
+### 🚨 "PENDING" is NEVER a valid test result
+
+Every test must conclude as PASS or FAIL. If tester returns PENDING, SKIPPED, or "could not test" — reject the report and re-spawn with:
+
+```
+⚠️ TESTER REPORT REJECTED. PENDING IS NOT A VALID RESULT.
+
+You marked the following tests as PENDING instead of executing them:
+<list the items>
+
+Your job: execute EVERY test. If a feature is broken, report FAIL — document WHY (screenshot, DOM state, error). Do NOT mark anything as pending or skipped. Re-run all. Every test must be PASS or FAIL with evidence.
+```
+
+### 🚨 PM Must Own the Full Loop — Never Stop After Coder
+
+The PM must NOT declare completion after the coder step. The loop is not done until:
+1. Tester ran and reported scores with browser evidence
+2. All failing tests were handed back to coder as a specific bug list
+3. Coder fixed and re-tested
+4. Final score is acceptable (all pass, or known limitations clearly documented)
+
+**Never report "ready for Phase N" — execute Phase N yourself.**
+
+### 🔍 Bug List Extraction from Tester Reports
+
+When tester reports FAILs, extract a precise bug list before spawning coder. For each FAIL:
+- Symptom (what the user sees)
+- Likely responsible file/function
+- Specific fix (if inferrable from tester evidence)
+
+Then spawn coder with ONLY the delta — not a full rewrite:
+```
+Fix these N specific bugs (do NOT touch anything else):
+1. <symptom> — <file/location> — <fix>
+2. ...
+```
+
 ---
 
 ## UX Designer Task Prompt Template
