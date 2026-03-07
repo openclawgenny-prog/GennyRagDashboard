@@ -81,12 +81,16 @@ Never create or delete projects — that's the Dashboard's job. Ringorag only re
 **Process:**
 1. **Load projects:** Query `public.rag_projects` (see Projects Source above)
 2. **Embed:** Call Ollama to generate vector embedding of input text
-3. **Classify:** If project not specified, embed the input text and embed each project's `description` (or fall back to project `name` if description is empty). Pick the project with highest cosine similarity. Threshold: 0.5. If no clear match, ask user.
-4. **Extract:** Parse out tasks, deadlines, owners, status
+3. **Classify — project similarity:** Compare embedding against all projects' `description_embedding` via cosine similarity
+4. **Classify — stakeholder matching:** Extract person names/handles from input text, embed them, compare against `ringorag.stakeholders.name_embedding` (similarity > 0.5). If matched, boost the score of the stakeholder's mapped project(s)
+5. **Classification decision:**
+   - **Clear winner** (top similarity > 0.6 AND dominates 2nd place by > 0.15): proceed with that project
+   - **Ambiguous** (below threshold OR top two too close): park in `ringorag.pending_classification`, index under `ToBeClassified` in Haystack, ask user for help (see Pending Classification below)
+6. **Extract:** Parse out tasks, deadlines, owners, status
    - Use keywords: "deadline", "due", "owner:", "responsible", "TODO", etc.
-4. **Store:** Insert into Postgres tasks + embeddings_log
-5. **Index:** POST document to Haystack (group: "AiPilots", metadata tag: project_name)
-6. **Synthesize:** 
+7. **Store:** Insert into Postgres tasks + embeddings_log
+8. **Index:** POST document to Haystack (group: "AiPilots", metadata tag: project_name)
+9. **Synthesize:**
    - Retrieve all existing docs for that project from Haystack
    - Summarize combined content into updated project description
    - Embed the new description via Ollama
@@ -143,6 +147,33 @@ curl -X POST http://127.0.0.1:8000/documents/index \
       }
     ]
   }'
+```
+
+---
+
+### 4. PENDING CLASSIFICATION — Resolution Flow
+
+**When:** User replies to Ringorag's classification question with an explanation.
+
+**Process:**
+1. **Find the pending item:** Load the `pending_classification` row (status=pending)
+2. **Resolve project:** Set `resolved_project_id` to the user-specified project, store `user_explanation`
+3. **Re-index in Haystack:** Move the document from `ToBeClassified` tag to the correct project tag
+4. **Extend project description:** Incorporate the user's explanation into the project's description in `public.rag_projects` — re-synthesize and re-embed so future classification improves
+5. **Mark resolved:** Set `status=resolved`, `resolved_at=NOW()`
+6. **Extract & store:** Now that the project is known, extract tasks/events and insert into Postgres as normal
+
+**Agent message format when parking an item:**
+```
+⚠️ Classification uncertain for the following input:
+"<first 200 chars of raw_text>..."
+
+Top candidates:
+1. <project_name> (similarity: 0.52)
+2. <project_name> (similarity: 0.48)
+
+Could you tell me which project this belongs to and why?
+(Reply with the project name and a brief explanation)
 ```
 
 ---

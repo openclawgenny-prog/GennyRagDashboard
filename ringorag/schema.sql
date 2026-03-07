@@ -24,6 +24,64 @@ CREATE INDEX IF NOT EXISTS idx_rag_projects_embedding
   ON public.rag_projects USING ivfflat (description_embedding vector_cosine_ops) WITH (lists = 10);
 
 -- ============================================================
+-- STAKEHOLDERS (Ringorag-owned)
+-- People/organizations involved in projects.
+-- Used to help classify incoming information to the right project.
+-- ============================================================
+CREATE TABLE IF NOT EXISTS ringorag.stakeholders (
+  id SERIAL PRIMARY KEY,
+  name VARCHAR(255) NOT NULL,
+  role VARCHAR(255),                        -- e.g. "Product Owner", "Client", "Developer"
+  email VARCHAR(255),
+  telegram VARCHAR(100),
+  phone VARCHAR(50),
+  organization VARCHAR(255),
+  notes TEXT,                               -- freeform extra context
+  name_embedding vector(384),              -- embedding of name+role+notes for fuzzy person matching
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_stakeholders_name      ON ringorag.stakeholders(name);
+CREATE INDEX IF NOT EXISTS idx_stakeholders_email     ON ringorag.stakeholders(email);
+CREATE INDEX IF NOT EXISTS idx_stakeholders_embedding ON ringorag.stakeholders
+  USING ivfflat (name_embedding vector_cosine_ops) WITH (lists = 10);
+
+-- ============================================================
+-- STAKEHOLDER <-> PROJECT MAPPING
+-- ============================================================
+CREATE TABLE IF NOT EXISTS ringorag.stakeholder_projects (
+  stakeholder_id INTEGER NOT NULL REFERENCES ringorag.stakeholders(id) ON DELETE CASCADE,
+  project_id     INTEGER NOT NULL REFERENCES public.rag_projects(id) ON DELETE CASCADE,
+  relationship   VARCHAR(100),              -- e.g. "owner", "client", "contributor"
+  PRIMARY KEY (stakeholder_id, project_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sp_project     ON ringorag.stakeholder_projects(project_id);
+CREATE INDEX IF NOT EXISTS idx_sp_stakeholder ON ringorag.stakeholder_projects(stakeholder_id);
+
+-- ============================================================
+-- PENDING CLASSIFICATION QUEUE
+-- Incoming items that could not be confidently assigned to a project.
+-- Agent parks them here and asks the user for help.
+-- ============================================================
+CREATE TABLE IF NOT EXISTS ringorag.pending_classification (
+  id SERIAL PRIMARY KEY,
+  raw_text TEXT NOT NULL,                   -- original input
+  source_channel VARCHAR(100),              -- where it came from
+  haystack_doc_id VARCHAR(255),             -- already indexed in Haystack under ToBeClassified
+  top_candidates JSONB,                     -- [{project_id, name, similarity_score}, ...]
+  agent_question TEXT,                      -- the question Ringorag asked the user
+  user_explanation TEXT,                    -- user's reply explaining the right project
+  resolved_project_id INTEGER REFERENCES public.rag_projects(id),
+  status VARCHAR(50) DEFAULT 'pending',     -- pending, resolved, dismissed
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  resolved_at TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_pending_status ON ringorag.pending_classification(status);
+
+-- ============================================================
 -- TASKS (Ringorag-owned)
 -- ============================================================
 CREATE TABLE IF NOT EXISTS ringorag.tasks (
@@ -60,7 +118,7 @@ CREATE TABLE IF NOT EXISTS ringorag.events (
 -- ============================================================
 CREATE TABLE IF NOT EXISTS ringorag.embeddings_log (
   id SERIAL PRIMARY KEY,
-  source_type VARCHAR(50) NOT NULL,  -- task, event, note
+  source_type VARCHAR(50) NOT NULL,  -- task, event, note, stakeholder
   source_id INTEGER NOT NULL,
   content_hash VARCHAR(64),          -- SHA256 for dedup
   embedded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP

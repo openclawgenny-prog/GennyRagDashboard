@@ -99,10 +99,10 @@ The Haystack `AiPilots` group is shared. All Ringorag documents are pushed there
 
 ## Schema Reference (in `ringorag` schema)
 
-**projects**
+**projects** (in `public.rag_projects`, extended by Ringorag)
 - `id` (SERIAL PRIMARY KEY)
 - `name` (VARCHAR, UNIQUE) — e.g., "docker-pipeline"
-- `description` (TEXT) — auto-synthesized from Haystack docs
+- `description` (TEXT) — auto-synthesized from Haystack docs + extended by user explanations on reclassification
 - `description_embedding` (vector(384)) — for similarity-based classification
 - `rag_group` (VARCHAR, DEFAULT 'AiPilots') — Haystack document group
 - `rag_tag` (VARCHAR) — project name as Haystack metadata tag
@@ -110,6 +110,36 @@ The Haystack `AiPilots` group is shared. All Ringorag documents are pushed there
 - `doc_count` (INT, DEFAULT 0) — number of ingested documents
 - `created_at` (TIMESTAMP)
 - `updated_at` (TIMESTAMP)
+
+**stakeholders** (in `ringorag.stakeholders`)
+- `id` (SERIAL PRIMARY KEY)
+- `name` (VARCHAR) — person or organization name
+- `role` (VARCHAR) — e.g. "Product Owner", "Client", "Developer"
+- `email` (VARCHAR)
+- `telegram` (VARCHAR)
+- `phone` (VARCHAR)
+- `organization` (VARCHAR)
+- `notes` (TEXT) — freeform extra context
+- `name_embedding` (vector(384)) — embedding of name+role+notes for fuzzy person matching in incoming text
+- `created_at`, `updated_at` (TIMESTAMP)
+
+**stakeholder_projects** (in `ringorag.stakeholder_projects`)
+- `stakeholder_id` (FK → stakeholders.id)
+- `project_id` (FK → rag_projects.id)
+- `relationship` (VARCHAR) — e.g. "owner", "client", "contributor"
+
+**pending_classification** (in `ringorag.pending_classification`)
+- `id` (SERIAL PRIMARY KEY)
+- `raw_text` (TEXT) — original input that could not be classified
+- `source_channel` (VARCHAR)
+- `haystack_doc_id` (VARCHAR) — already indexed in Haystack under ToBeClassified project
+- `top_candidates` (JSONB) — [{project_id, name, similarity_score}, ...]
+- `agent_question` (TEXT) — question Ringorag asked the user
+- `user_explanation` (TEXT) — user's reply explaining why a certain project is correct
+- `resolved_project_id` (FK → rag_projects.id) — set when resolved
+- `status` (VARCHAR: pending/resolved/dismissed)
+- `created_at` (TIMESTAMP)
+- `resolved_at` (TIMESTAMP)
 
 **tasks**
 - `id` (SERIAL PRIMARY KEY)
