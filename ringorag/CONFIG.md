@@ -121,6 +121,7 @@ The Haystack `AiPilots` group is shared. All Ringorag documents are pushed there
 - `status` (VARCHAR: todo/in-progress/done/blocked)
 - `source_channel` (VARCHAR, e.g., slack, email, manual)
 - `raw_text` (TEXT)
+- `haystack_doc_id` (VARCHAR, nullable) — ID of the Haystack document this task was extracted from
 - `content_embedding` (vector(384), nullable)
 - `created_at` (TIMESTAMP)
 
@@ -131,6 +132,7 @@ The Haystack `AiPilots` group is shared. All Ringorag documents are pushed there
 - `description` (TEXT)
 - `date` (DATE)
 - `source` (VARCHAR, e.g., calendar, milestone)
+- `haystack_doc_id` (VARCHAR, nullable) — ID of the Haystack document this event was extracted from
 - `created_at` (TIMESTAMP)
 
 **embeddings_log**

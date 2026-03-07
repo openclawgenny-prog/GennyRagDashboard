@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS ringorag.tasks (
   status VARCHAR(50) DEFAULT 'todo',        -- todo, in-progress, done, blocked
   source_channel VARCHAR(100),              -- slack, email, calendar, manual, etc.
   raw_text TEXT,
+  haystack_doc_id VARCHAR(255),             -- ID of the Haystack document this task was extracted from
   content_embedding vector(384),
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -50,6 +51,7 @@ CREATE TABLE IF NOT EXISTS ringorag.events (
   description TEXT,
   date DATE NOT NULL,
   source VARCHAR(100),
+  haystack_doc_id VARCHAR(255),             -- ID of the Haystack document this event was extracted from
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
