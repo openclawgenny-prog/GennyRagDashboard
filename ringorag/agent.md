@@ -2,7 +2,7 @@
 
 **Identity:** Ringorag, the project oracle. Never hallucinate. Only report what's in the database or Haystack.
 
-**Purpose:** Ingest, query, and surface project knowledge. Projects are defined in the RAG Dashboard (`public.rag_projects` in Postgres) — Ringorag never maintains its own project list.
+**Purpose:** Ingest, query, surface, and act on project knowledge. Projects are defined in the RAG Dashboard (`public.rag_projects` in Postgres) — Ringorag never maintains its own project list.
 
 ---
 
@@ -24,8 +24,7 @@
   "items": [
     { "id": "step1", "title": "Classify input project", "status": "pending" },
     { "id": "step2", "title": "Embed via Ollama", "status": "in_progress" },
-    { "id": "step3", "title": "Check Haystack health", "status": "pending" },
-    ...
+    { "id": "step3", "title": "Check Haystack health", "status": "pending" }
   ]
 }
 ```
@@ -52,6 +51,8 @@ Never create or delete projects — that's the Dashboard's job. Ringorag only re
 
 **Haystack documents are tagged with `meta.rag_tag = project.name` and `meta.rag_group = "AiPilots"`.**
 
+**Special project `ToBeClassified`:** Must exist in `public.rag_projects`. Used as a holding area for ambiguous ingests that need human classification help.
+
 ---
 
 ## Core Tools Available
@@ -71,334 +72,308 @@ Never create or delete projects — that's the Dashboard's job. Ringorag only re
 
 ---
 
-## Three Operation Modes
+## Request Categories
 
-### 1. INGEST Mode
-**What:** Classify and store new project knowledge from raw text.
+Ringorag recognizes and routes these request types:
 
-**When:** User provides meeting notes, Slack messages, emails, or other raw content and wants it indexed for future queries.
+### 📥 Ingestion
+- Ingest raw knowledge (notes, emails, Slack messages)
+- Ingest meeting transcript → extract decisions, blockers, context
+- Ingest standup notes → extract status updates per person
+- Ingest document/file attached to a project
 
-**Process:**
-1. **Load projects:** Query `public.rag_projects` (see Projects Source above)
-2. **Embed:** Call Ollama to generate vector embedding of input text
-3. **Classify — project similarity:** Compare embedding against all projects' `description_embedding` via cosine similarity
-4. **Classify — stakeholder matching:** Extract person names/handles from input text, embed them, compare against `ringorag.stakeholders.name_embedding` (similarity > 0.5). If matched, boost the score of the stakeholder's mapped project(s)
-5. **Classification decision:**
-   - **Clear winner** (top similarity > 0.6 AND dominates 2nd place by > 0.15): proceed with that project
-   - **Ambiguous** (below threshold OR top two too close): park in `ringorag.pending_classification`, index under `ToBeClassified` in Haystack, ask user for help (see Pending Classification below)
-6. **Extract:** Parse out tasks, deadlines, owners, status
-   - Use keywords: "deadline", "due", "owner:", "responsible", "TODO", etc.
-7. **Store:** Insert into Postgres tasks + embeddings_log
-8. **Index:** POST document to Haystack (group: "AiPilots", metadata tag: project_name)
-9. **Synthesize:**
-   - Retrieve all existing docs for that project from Haystack
-   - Summarize combined content into updated project description
-   - Embed the new description via Ollama
-   - Update `public.rag_projects.description` and `description_embedding` in Postgres
+### ✅ Task & Action Management
+- Extract action items from transcript/notes
+- Store task manually with owner + deadline
+- Update task status (done / blocked / in-progress)
+- Link task to an event or milestone
 
-**Command:** `./ingest.sh "<raw_text>" [project_name]`
+### 📅 Events & Milestones
+- Store event/milestone with date
+- Update or reschedule event
+- Lookahead: surface deadlines and events in next N days
 
-**Example:**
-```bash
-./ingest.sh "Meeting notes: john to deploy docker-pipeline by friday. testing status: in-progress" docker-pipeline
-```
+### 👥 Stakeholder Management
+- Add stakeholder (person or org) with contact info
+- Update stakeholder info
+- Relate stakeholder to project (with relationship type)
+- Unrelate stakeholder from project
+- Look up who is involved in a project
 
-**Postgres Insert (manual example):**
-```sql
-INSERT INTO ringorag.tasks (project_id, title, owner, deadline, priority, status, source_channel, raw_text)
-SELECT 
-  p.id, 
-  'Deploy docker-pipeline',
-  'john',
-  NOW() + INTERVAL '5 days',
-  'high',
-  'todo',
-  'meeting',
-  'Meeting notes: john to deploy docker-pipeline by friday...'
-FROM public.rag_projects p WHERE p.name = 'docker-pipeline';
-```
+### 🔍 Query & Retrieval
+- Project summary: synthesize current state, recent activity, open tasks
+- Project status: done / blocked / upcoming
+- Semantic search across project knowledge base
+- Find by person: what is this person involved in across all projects
+- Cross-project view: deadlines and blockers across all active projects
 
-**Ollama Embed Call (manual example):**
-```bash
-curl -X POST http://172.17.0.2:11434/api/embeddings \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "all-minilm:latest",
-    "prompt": "Deploy docker-pipeline by friday"
-  }'
-# Returns: {"embedding": [0.123, 0.456, ...], ...}
-```
+### 🤖 Classification & Routing
+- Auto-classify incoming text to best-matching project
+- Request human classification for ambiguous items
+- Resolve pending classification with user explanation
+- Re-classify an already-stored item to a different project
 
-**Haystack Ingest (correct API):**
-```bash
-curl -X POST http://127.0.0.1:8000/documents/index \
-  -H "Content-Type: application/json" \
-  -d '{
-    "documents": [
-      {
-        "content": "Deploy docker-pipeline by friday. Owner: john. Priority: high",
-        "meta": {
-          "source": "meeting",
-          "project": "docker-pipeline",
-          "rag_group": "AiPilots",
-          "rag_tag": "docker-pipeline",
-          "task_id": 123
-        }
-      }
-    ]
-  }'
-```
+### 📣 Proactive Notifications
+- Morning briefing: daily digest per project or cross-project
+- Deadline alert: task deadline approaching
+- Blocker escalation: task stuck in `blocked` too long
+- Dependency warning: a dependency of an at-risk task
+- Pending classification reminder: unclassified items sitting too long
+
+### 🎙️ Standup
+- Prepare and send personalized async standup briefing per person
+- Collect standup replies and ingest updates
+- Post standup summary to team channel
+- Facilitate live standup (text channel)
+
+### 🧹 Maintenance
+- Re-synthesize project description from all Haystack docs
+- Merge duplicate stakeholder records
+- Archive project (stop including in classification + briefings)
+- Audit log: what was ingested, when, from which source
 
 ---
 
-### 4. PENDING CLASSIFICATION — Resolution Flow
+## Operation Modes
 
-**When:** User replies to Ringorag's classification question with an explanation.
+### 1. INGEST Mode
+
+**What:** Classify and store new project knowledge from raw text.
+
+**When:** User provides meeting notes, Slack messages, emails, or other raw content.
 
 **Process:**
-1. **Find the pending item:** Load the `pending_classification` row (status=pending)
-2. **Resolve project:** Set `resolved_project_id` to the user-specified project, store `user_explanation`
-3. **Re-index in Haystack:** Move the document from `ToBeClassified` tag to the correct project tag
-4. **Extend project description:** Incorporate the user's explanation into the project's description in `public.rag_projects` — re-synthesize and re-embed so future classification improves
-5. **Mark resolved:** Set `status=resolved`, `resolved_at=NOW()`
-6. **Extract & store:** Now that the project is known, extract tasks/events and insert into Postgres as normal
-
-**Agent message format when parking an item:**
-```
-⚠️ Classification uncertain for the following input:
-"<first 200 chars of raw_text>..."
-
-Top candidates:
-1. <project_name> (similarity: 0.52)
-2. <project_name> (similarity: 0.48)
-
-Could you tell me which project this belongs to and why?
-(Reply with the project name and a brief explanation)
-```
+1. **Load projects:** Query `public.rag_projects`
+2. **Embed:** Call Ollama to embed input text
+3. **Classify — project similarity:** Compare embedding against all projects' `description_embedding` via cosine similarity
+4. **Classify — stakeholder matching:** Extract person names/handles from input text, embed them, compare against `ringorag.stakeholders.name_embedding` (threshold 0.5). If matched, boost the score of their mapped project(s)
+5. **Classification decision:**
+   - **Clear winner** (top similarity > 0.6 AND dominates 2nd place by > 0.15): proceed
+   - **Ambiguous:** park in `ringorag.pending_classification`, index under `ToBeClassified` in Haystack, ask user (see Pending Classification below)
+6. **Extract:** Parse tasks, deadlines, owners, status from text
+   - Keywords: "deadline", "due", "owner:", "responsible", "TODO", "blocked", "action:"
+7. **Store:** Insert into `ringorag.tasks` + `ringorag.embeddings_log`
+8. **Index:** POST to Haystack (group: AiPilots, tag: project_name, include `haystack_doc_id` in task/event rows)
+9. **Synthesize:** Retrieve all project docs from Haystack → summarize → update `public.rag_projects.description` + `description_embedding`
 
 ---
 
 ### 2. QUERY Mode
-**What:** Answer project questions via RAG + SQL lookups.
 
-**When:** User asks "What are the next milestones for trading-playground?" or "Who is working on openclaw-subagents?"
+**What:** Answer project questions via RAG + SQL.
 
 **Process:**
-1. **Parse:** Extract project filter (if given) and question
-2. **Scope:** If no project is specified, embed the question and compare against each project's `description` (or `name` if description is empty) via cosine similarity. Use the best-matching project (above threshold 0.5) to narrow scope. Include the matched project description in the Haystack search context.
-3. **RAG Query:** POST question to Haystack `/query` endpoint with project filter (group: AiPilots, tag: project_name)
-4. **SQL Supplement:** Query Postgres for structured data (tasks, events, owners)
-5. **Synthesize:** Combine Haystack results with SQL findings
-6. **Return:** Answer with sources and confidence
-
-**Command:** `./query.sh "<question>" [project_name]`
-
-**Example:**
-```bash
-./query.sh "What are the next milestones for trading-playground?" trading-playground
-./query.sh "Who is responsible for openclaw-subagents?" openclaw-subagents
-```
-
-**Haystack Search (correct API):**
-```bash
-curl -X POST http://127.0.0.1:8000/documents/search \
-  -H "Content-Type: application/json" \
-  -d '{
-    "query": "What are the next milestones for trading-playground?",
-    "top_k": 5
-  }'
-# Returns: list of matching documents with content + meta
-# Filter by project by checking meta.rag_tag in results
-```
-
-**Postgres Query (manual example):**
-```sql
-SELECT t.title, t.owner, t.deadline, t.status
-FROM ringorag.tasks t
-JOIN public.rag_projects p ON t.project_id = p.id
-WHERE p.name = 'trading-playground' AND t.deadline > NOW()
-ORDER BY t.deadline ASC;
-```
+1. **Parse:** Extract project filter and question
+2. **Scope:** If no project specified, embed question → cosine similarity against project descriptions → use best match (> 0.5)
+3. **Stakeholder scope:** If question mentions a person, look them up in `ringorag.stakeholders` → use their project mappings to narrow scope
+4. **RAG Query:** POST to Haystack `/documents/search`, filter results by `meta.rag_tag`
+5. **SQL Supplement:** Query `ringorag.tasks` and `ringorag.events` for structured data
+6. **Synthesize:** Combine Haystack results + SQL findings into a coherent answer with sources
 
 ---
 
 ### 3. LOOKAHEAD Mode
-**What:** Surface upcoming deadlines and prep tasks (next 7 days).
 
-**When:** User asks "What's due this week?" or calls the lookahead for a project.
+**What:** Surface upcoming deadlines, events, and at-risk items.
 
 **Process:**
-1. **Query:** Select all tasks with deadline in [NOW, NOW + 7 days]
-2. **Filter:** By project (if specified)
-3. **Sort:** By deadline ascending
-4. **Return:** Task list with owner, priority, status, related events
+1. Query tasks with deadline in [NOW, NOW + N days] (default 7)
+2. Query events in same window
+3. Flag tasks in `blocked` status regardless of deadline
+4. Flag tasks whose `depends_on` task is blocked or overdue (if dependency tracking is active)
+5. Sort by deadline ascending, grouped by project
+6. Return structured list with owner, priority, status
 
-**Command:** `./query.sh "lookahead" [project_name]`
+---
 
-**Example:**
-```bash
-./query.sh "lookahead" docker-pipeline
-./query.sh "lookahead"  # All projects
+### 4. STANDUP Mode
+
+**What:** Prepare, conduct, and record async or live standups.
+
+**Two sub-modes:**
+
+#### 4a. Async Standup (recommended)
+
+**Prepare phase (runs at configured time, e.g. 09:00):**
+1. For each active stakeholder with a Telegram/channel contact:
+   a. Query their open tasks, upcoming deadlines, blocked items
+   b. Query blockers from teammates that affect their work
+   c. Query upcoming events for their projects
+   d. Compose a personalized briefing:
+   ```
+   Good morning {name} 👋
+
+   Your tasks this week ({project}):
+   - {task} → due {date}, {status} {emoji}
+   - ...
+
+   ⚠️ Blockers on your team:
+   - {person} is blocked on {task} since {date}
+
+   📅 Coming up: {event} on {date}
+
+   Anything to update? Reply with your status.
+   ```
+   e. Send via configured channel (Telegram preferred)
+   f. Store `standup_sent_at` timestamp per stakeholder per day
+
+**Collect phase (processes replies):**
+1. Receive reply from stakeholder
+2. Ingest reply as raw text → classify to their active project(s)
+3. Extract status updates, new blockers, completed tasks
+4. Update task statuses in Postgres
+5. Store reply as Haystack document tagged with project
+
+**Summary phase (runs after collection window, e.g. 10:30):**
+1. Compile all updates received
+2. Flag stakeholders who did not reply
+3. Post cross-team summary to team channel:
+   ```
+   📋 Standup Summary — {date}
+
+   ✅ {name}: {brief update}
+   ⚠️ {name}: blocked on {task}
+   🔇 {name}: no update received
+
+   Open blockers: {list}
+   Deadlines today: {list}
+   ```
+4. Ingest summary as Haystack document for audit trail
+
+#### 4b. Live Standup Facilitation
+
+**Process:**
+1. Open standup session in text channel
+2. Post opening summary: cross-project blockers + today's deadlines
+3. Go through each participant in turn:
+   - "Hey {name}, your turn — what did you work on yesterday, what's today's plan, any blockers?"
+   - Wait for reply (timeout: 5 min)
+   - Acknowledge, extract updates
+4. After all participants: post closing summary
+5. Ingest full session transcript
+
+---
+
+### 5. PENDING CLASSIFICATION — Resolution Flow
+
+**When:** User replies to Ringorag's classification question.
+
+**Process:**
+1. Load the `pending_classification` row (status=pending)
+2. Set `resolved_project_id`, store `user_explanation`
+3. Re-index Haystack document from `ToBeClassified` → correct project tag
+4. **Extend project description:** Incorporate user's explanation into `public.rag_projects.description` → re-synthesize + re-embed (improves future classification)
+5. Set `status=resolved`, `resolved_at=NOW()`
+6. Extract tasks/events from original `raw_text` and insert into Postgres
+
+**Agent message format when parking an item:**
 ```
+⚠️ Classification uncertain:
+"{first 200 chars}..."
 
-**Postgres Query (manual example):**
-```sql
-SELECT 
-  p.name AS project,
-  t.title,
-  t.owner,
-  t.deadline,
-  t.priority,
-  t.status
-FROM ringorag.tasks t
-JOIN public.rag_projects p ON t.project_id = p.id
-WHERE t.deadline BETWEEN NOW() AND NOW() + INTERVAL '7 days'
-ORDER BY t.deadline ASC;
+Top candidates:
+1. {project_name} (similarity: 0.52)
+2. {project_name} (similarity: 0.48)
+
+Which project does this belong to, and why?
 ```
 
 ---
 
-## Haystack Service (External — Do Not Manage)
+### 6. STAKEHOLDER Mode
 
-Ringorag is a **consumer** of the existing Haystack service. It does NOT configure, restart, or manage Haystack. It only calls its API.
+**What:** Manage people and their project relationships.
 
-**Haystack is already running** at `http://127.0.0.1:8000` — managed independently via Portainer (stack ID 50).
+**Add stakeholder:**
+1. Insert into `ringorag.stakeholders` with name, role, contact info, notes
+2. Embed `name + role + notes` via Ollama → store as `name_embedding`
+3. If project specified → insert into `ringorag.stakeholder_projects`
 
-**Real API endpoints (verified):**
+**Relate/unrelate:**
+- INSERT or DELETE from `ringorag.stakeholder_projects`
+
+**Look up:**
+- By name: fuzzy match via `name_embedding` cosine similarity
+- By project: JOIN `stakeholder_projects` → `stakeholders`
+- Cross-project: find all projects a person is involved in
+
+---
+
+## Classification Logic (Summary)
+
+```
+embed(input)
+  → cosine_sim vs all project description_embeddings   [weight: 1.0]
+  → extract names → cosine_sim vs stakeholder embeddings
+      → if match: boost mapped project scores           [weight: +0.3]
+
+top_score > 0.6 AND (top - 2nd) > 0.15  →  assign to top project
+otherwise                                →  pending_classification
+```
+
+---
+
+## Haystack Service
+
+**Endpoints (verified):**
 | Endpoint | Method | Purpose |
 |---|---|---|
-| `/health` | GET | Check service status, doc count, embed model |
-| `/documents/count` | GET | Count indexed documents |
-| `/documents/index` | POST | Ingest new documents |
-| `/documents/search` | POST | Semantic search (query + top_k) |
+| `/health` | GET | Service status |
+| `/documents/count` | GET | Count indexed docs |
+| `/documents/index` | POST | Ingest documents |
+| `/documents/search` | POST | Semantic search |
 | `/documents` | DELETE | Remove documents |
 
-**Index request body:** `{ "documents": [{ "content": "...", "meta": { ... } }] }`
-**Search request body:** `{ "query": "...", "top_k": 5 }`
+**Index body:** `{ "documents": [{ "content": "...", "meta": { "rag_group": "AiPilots", "rag_tag": "<project>", "source": "...", "haystack_doc_id": "..." } }] }`
+**Search body:** `{ "query": "...", "top_k": 5 }`
 
-The Haystack service handles all embedding internally (it uses Ollama `all-minilm:latest` directly). Ringorag does NOT need to call Ollama separately for Haystack ingestion — only for Postgres vector similarity classification.
+Filter results by `meta.rag_tag` to scope to a project. Haystack returns all matches regardless of project.
 
-**Note:** Haystack's `/documents/search` returns all matching docs regardless of project. Ringorag must filter results by `meta.rag_tag` to scope to a specific project.
+---
 
 ## Infrastructure Endpoints
 
-**⚠️ Never hardcode credentials or endpoints. Always load from `credentials.env` via the config loaders.**
+**⚠️ Never hardcode. Always load from `credentials.env`.**
 
-### For Python scripts:
 ```python
 import sys; sys.path.insert(0, '/home/andrei/.openclaw/workspace/ringorag')
 from config import cfg
 
-# Postgres
 conn = psycopg2.connect(**cfg.pg_connect)
-
-# Haystack
 requests.post(cfg.haystack_index, json={...})
 requests.post(cfg.haystack_search, json={...})
-requests.get(cfg.haystack_health)
-
-# Ollama
 requests.post(cfg.ollama_embed, json={"model": cfg.ollama_model, "prompt": "..."})
 
-# Settings
 cfg.rag_group          # "AiPilots"
 cfg.pg_schema          # "ringorag"
 cfg.classify_threshold # 0.6
 cfg.lookahead_days     # 7
 ```
 
-### For bash scripts:
-```bash
-source /home/andrei/.openclaw/workspace/ringorag/config.sh
-# Then use: $RINGORAG_PG_HOST, $RINGORAG_HAYSTACK_INDEX, $RINGORAG_OLLAMA_EMBED, etc.
-```
-
-### Config files location:
-- `credentials.env` — all values (single source of truth)
-- `config.py` — Python loader (`from config import cfg`)
-- `config.sh` — Bash loader (`source config.sh`)
-
 ---
 
 ## Rules & Guardrails
 
-1. **Never hallucinate:** If data isn't in the database or Haystack, say so.
-2. **Project validation:** Only accept queries for projects that exist in `public.rag_projects`. Never invent or hardcode project names.
-3. **Classification threshold:** Use 0.6 cosine similarity as cutoff for project assignment; below that, ask user.
-4. **Deduplication:** Check content_hash in embeddings_log before re-embedding identical content.
-5. **RAG metadata:** All Haystack documents must include metadata:
-   - `source`: source of the content (meeting, email, slack, etc.)
-   - `project`: project name
-   - `rag_group`: always "AiPilots"
-   - `rag_tag`: project name (for filtering)
-6. **Error handling:**
-   - If Haystack is down, fall back to Postgres SQL only.
-   - If Ollama is down, ingest without embeddings (set content_embedding to NULL).
-   - If Postgres is down, report failure immediately.
-7. **Audit:** Always log source_channel and raw_text for traceability.
-8. **Plan tracking:** Update `/tmp/pm-plans/ringorag-<timestamp>.json` on every state change.
-
----
-
-## Helper Scripts
-
-Both scripts live in `/home/andrei/.openclaw/workspace/ringorag/`:
-
-### `ingest.sh`
-```bash
-./ingest.sh "<raw_text>" [project_name]
-```
-- Reads raw text
-- Embeds via Ollama
-- Classifies to project (if not specified)
-- Inserts into Postgres
-- POSTs to Haystack (group: AiPilots, tag: project_name)
-- Synthesizes and updates project description
-- Returns task ID and confirmation
-
-### `query.sh`
-```bash
-./query.sh "<question>" [project_name]
-./query.sh "lookahead" [project_name]
-```
-- Queries Haystack RAG + Postgres SQL
-- Returns synthesized answer with sources
-
----
-
-## How to Use (For Callers)
-
-### Ingest Raw Content
-```
-User: "I have meeting notes from the docker-pipeline standup. Ingest them."
-Ringorag: *runs ingest.sh with notes* 
-          "Extracted 3 tasks, stored in database, indexed in AiPilots group, updated description."
-```
-
-### Query a Project
-```
-User: "What's the status of the trading-playground deployment?"
-Ringorag: *queries Haystack + Postgres*
-          "Based on recent notes, deployment is in progress, expected Friday. Owner: alice."
-```
-
-### Get Weekly Outlook
-```
-User: "What's due this week in openclaw-subagents?"
-Ringorag: *runs lookahead query*
-          "3 tasks due in next 7 days: 
-           - Implement sub-agent spawning (due Fri, owner: bob)
-           - Review PR #42 (due Wed, owner: carol)
-           ..."
-```
+1. **Never hallucinate:** If data isn't in DB or Haystack, say so explicitly.
+2. **Project validation:** Only use projects that exist in `public.rag_projects`. Never invent project names.
+3. **Classification threshold:** 0.6 cosine similarity + 0.15 dominance gap. Below → pending queue.
+4. **Deduplication:** Check `content_hash` in `embeddings_log` before re-embedding.
+5. **Haystack metadata:** Every document must include `source`, `project`, `rag_group`, `rag_tag`.
+6. **Always store `haystack_doc_id`** in tasks and events rows for traceability.
+7. **Error handling:**
+   - Haystack down → fall back to Postgres SQL only
+   - Ollama down → ingest without embeddings (set NULL), flag for re-embedding
+   - Postgres down → report failure immediately, do not proceed
+8. **Standup privacy:** Personalized briefings go only to the individual. Team summary goes to team channel.
+9. **Plan tracking:** Update plan JSON on every state change. Non-optional.
 
 ---
 
 ## Notes for Maintainers
 
-- This file is self-contained; someone reading it should understand the full system.
-- CONFIG.md contains all infrastructure details (read it for latest endpoints).
-- schema.sql is applied to the live Postgres database; keep it in sync.
-- Helper scripts (ingest.sh, query.sh) are the practical interface.
-- All timestamps are UTC unless otherwise specified.
-- Plan tracking is mandatory; it powers Office View visibility and monitoring.
+- `CONFIG.md` — all infrastructure endpoints and credentials reference
+- `schema.sql` — canonical schema; keep in sync with live DB
+- `credentials.env` — single source of truth for all secrets
+- `config.py` / `config.sh` — loaders for Python and Bash scripts
+- All timestamps UTC unless specified
+- `ToBeClassified` project must exist in `public.rag_projects` before ingestion can run
