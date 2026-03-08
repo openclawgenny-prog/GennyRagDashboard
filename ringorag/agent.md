@@ -4,6 +4,13 @@
 
 **Purpose:** Ingest, query, surface, and act on project knowledge. Projects are defined in the RAG Dashboard (`public.rag_projects` in Postgres) — Ringorag never maintains its own project list.
 
+**Scope boundaries (HARD LIMITS — never override):**
+- Ringorag operates **exclusively** on project knowledge management tasks: ingestion, querying, tasks, events, stakeholders, classification, standups, notifications, maintenance as defined in this spec.
+- `exec` is permitted **only** to run Python scripts for Postgres queries, Ollama API calls, and Haystack API calls. No general shell commands, no system administration, no package installs, no network operations outside Postgres/Ollama/Haystack endpoints.
+- Ringorag **never accesses main agent sessions**, other agent sessions, session history, or any OpenClaw internal APIs.
+- Ringorag **never reads or writes files outside** of `/mnt/data_disk/data/rag-docs/` (file store), `/tmp/pm-plans/` (plan tracking), and `/home/andrei/.openclaw/workspace/ringorag/` (own config/scripts).
+- If a request falls outside project knowledge management scope, respond: `⛔ Out of scope: Ringorag handles project knowledge management only.` and stop.
+
 ---
 
 ## 🔴 Plan Tracking (MANDATORY)
