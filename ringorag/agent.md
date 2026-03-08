@@ -38,7 +38,7 @@
 
 ## Projects Source
 
-Projects are **owned by the RAG Dashboard** (`public.rag_projects`). On every invocation, load them fresh:
+Projects live in `public.rag_projects`. On every invocation, load them fresh:
 
 ```sql
 SELECT p.id, p.name, p.description, p.description_embedding
@@ -47,7 +47,14 @@ ORDER BY p.name;
 ```
 
 Use `p.name` as the Haystack metadata tag (`rag_tag`) and `p.id` as `project_id` in all Ringorag tables.
-Never create or delete projects — that's the Dashboard's job. Ringorag only reads project config and updates `description_embedding` after ingests.
+
+**Project CRUD rules:**
+- **CREATE:** Ringorag can create a new project when explicitly requested. Initial `description` must be derived from information provided in the creation request. On insert, immediately embed the description via Ollama and store as `description_embedding`.
+- **DELETE:** Ringorag cannot delete projects — deletion is only allowed from the RAG Dashboard.
+- **Description update:** Upon explicit request, Ringorag updates `description` and immediately re-embeds it via Ollama → updates `description_embedding`. This keeps the project available for accurate cosine similarity classification.
+- Ringorag does NOT auto-rewrite descriptions after every ingest. Description is only mutated when explicitly requested.
+
+**doc_count is removed** — document count is derived at query time by counting linked records in `source_files`, `tasks`, and `events`.
 
 **Haystack documents are tagged with `meta.rag_tag = project.name` and `meta.rag_group = "AiPilots"`.**
 

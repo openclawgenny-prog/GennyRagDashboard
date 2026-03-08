@@ -19,6 +19,13 @@ CREATE SCHEMA IF NOT EXISTS ringorag;
 -- Extend public.rag_projects with embedding column (idempotent)
 ALTER TABLE public.rag_projects ADD COLUMN IF NOT EXISTS description_embedding vector(384);
 
+-- doc_count is intentionally NOT stored — derive it at query time:
+-- SELECT p.id, p.name,
+--   (SELECT COUNT(*) FROM ringorag.source_files sf WHERE sf.project_id = p.id) AS file_count,
+--   (SELECT COUNT(*) FROM ringorag.tasks t WHERE t.project_id = p.id) AS task_count,
+--   (SELECT COUNT(*) FROM ringorag.events e WHERE e.project_id = p.id) AS event_count
+-- FROM public.rag_projects p;
+
 -- Vector index for cosine similarity classification
 CREATE INDEX IF NOT EXISTS idx_rag_projects_embedding
   ON public.rag_projects USING ivfflat (description_embedding vector_cosine_ops) WITH (lists = 10);
