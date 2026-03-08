@@ -95,13 +95,14 @@ CREATE TABLE IF NOT EXISTS ringorag.tasks (
   id SERIAL PRIMARY KEY,
   project_id INTEGER NOT NULL REFERENCES public.rag_projects(id) ON DELETE CASCADE,
   title VARCHAR(255) NOT NULL,
-  owner VARCHAR(255),
+  owner_id INTEGER REFERENCES ringorag.stakeholders(id) ON DELETE SET NULL,  -- FK to stakeholders; NULL if unassigned
   deadline TIMESTAMP,
   priority VARCHAR(50) DEFAULT 'medium',   -- high, medium, low
   status VARCHAR(50) DEFAULT 'todo',        -- todo, in-progress, done, blocked
   source_channel VARCHAR(100),              -- slack, email, calendar, manual, etc.
   raw_text TEXT,
-  haystack_doc_id VARCHAR(255),             -- ID of the Haystack document this task was extracted from
+  haystack_doc_id VARCHAR(255),
+  source_file_id INTEGER REFERENCES ringorag.source_files(id) ON DELETE SET NULL,
   content_embedding vector(384),
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -179,7 +180,7 @@ CREATE TABLE IF NOT EXISTS ringorag.embeddings_log (
 CREATE INDEX IF NOT EXISTS idx_tasks_project    ON ringorag.tasks(project_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_deadline   ON ringorag.tasks(deadline) WHERE deadline IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_tasks_status     ON ringorag.tasks(status);
-CREATE INDEX IF NOT EXISTS idx_tasks_owner      ON ringorag.tasks(owner);
+CREATE INDEX IF NOT EXISTS idx_tasks_owner_id   ON ringorag.tasks(owner_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_embedding  ON ringorag.tasks USING ivfflat (content_embedding vector_cosine_ops) WITH (lists = 100);
 
 CREATE INDEX IF NOT EXISTS idx_events_project   ON ringorag.events(project_id);

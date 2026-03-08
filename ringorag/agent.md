@@ -292,9 +292,15 @@ Which project does this belong to, and why?
 **What:** Manage people and their project relationships.
 
 **Add stakeholder:**
-1. Insert into `ringorag.stakeholders` with name, role, contact info, notes
-2. Embed `name + role + notes` via Ollama → store as `name_embedding`
-3. If project specified → insert into `ringorag.stakeholder_projects`
+1. Run dedup check first: embed `name + role` via Ollama → cosine similarity vs existing `stakeholders.name_embedding` (threshold 0.5); if match found, update instead of insert
+2. Insert into `ringorag.stakeholders` with name, role, contact info, notes
+3. Embed `name + role + notes` via Ollama → store as `name_embedding`
+4. If project specified → insert into `ringorag.stakeholder_projects`
+
+**Assign as task owner:**
+- `ringorag.tasks.owner_id` is a FK to `ringorag.stakeholders.id`
+- When a task owner is mentioned by name in ingest or manual assignment: look up the stakeholder via `name_embedding` cosine similarity; if not found, create the stakeholder first (with available info), then assign `owner_id`
+- Never store a raw name string as owner — always resolve to a stakeholder record
 
 **Relate/unrelate:**
 - INSERT or DELETE from `ringorag.stakeholder_projects`
