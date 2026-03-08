@@ -54,7 +54,7 @@ def embed_text(cfg, text: str):
 
     result = retry(_call, attempts=3, backoff=1.5, on_fail=None)
     if result is None:
-        logger.warning("Ollama embedding failed — will store NULL embedding.")
+        logger.warning("Ollama embedding failed after all retries — returning None.")
     return result
 
 
