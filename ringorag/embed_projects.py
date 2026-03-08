@@ -24,45 +24,13 @@ PG = dict(host="127.0.0.1", port=5432, dbname="vectordb",
 
 def build_project_embed_text(cur, project_id: int, name: str, description: str) -> str:
     """
-    Build enriched text for embedding:
-      <description>
-      Stakeholders: Name1 (email1), Name2 (email2), ...
+    Build text for embedding — description only.
 
-    Only includes stakeholders with strong relationships (owner/lead/member)
-    who are linked to exactly ONE project — cross-project people (e.g. CEO)
-    are excluded because they add noise, not signal.
+    Stakeholder names are excluded: they're too ambiguous (a CEO touches everything).
+    Domain signals are handled separately as a deterministic fast-path, not via embedding.
+    Only the semantic content of the project description drives cosine similarity.
     """
-    lines = [description or name]
-
-    cur.execute("""
-        SELECT s.name, s.email, s.organization
-        FROM ringorag.stakeholder_projects sp
-        JOIN ringorag.stakeholders s ON s.id = sp.stakeholder_id
-        -- Only strong relationships
-        WHERE sp.project_id = %s
-          AND sp.relationship IN ('owner', 'lead', 'member')
-          -- Only people exclusive to this project (linked to exactly 1 project)
-          AND (
-              SELECT COUNT(*) FROM ringorag.stakeholder_projects sp2
-              WHERE sp2.stakeholder_id = sp.stakeholder_id
-                AND sp2.relationship IN ('owner', 'lead', 'member')
-          ) = 1
-        ORDER BY s.name
-    """, (project_id,))
-    stakeholders = cur.fetchall()
-
-    if stakeholders:
-        parts = []
-        for sname, semail, sorg in stakeholders:
-            entry = sname or ""
-            if semail:
-                entry += f" ({semail})"
-            if sorg:
-                entry += f" — {sorg}"
-            parts.append(entry)
-        lines.append("Stakeholders: " + ", ".join(parts))
-
-    return "\n".join(lines)
+    return description or name
 
 
 def main():
