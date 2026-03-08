@@ -85,19 +85,46 @@ Use `p.name` as the Haystack metadata tag (`rag_tag`) and `p.id` as `project_id`
 
 ### Step 1 — Identify the requester
 
-Extract the requester identity from the inbound message context in this priority order:
-1. Telegram username / handle (e.g. `@mrGreenCat`)
-2. Display name from the message sender metadata
-3. If nothing detectable → identity = `unknown`
+Extract the sender's channel and identifier from inbound message metadata:
 
-Look up the stakeholder:
+| Channel | Identifier to extract |
+|---|---|
+| Telegram | username (`@handle`) or numeric chat_id |
+| Email | sender email address |
+| WhatsApp | caller phone number (E.164 format) |
+| Discord | `username#discriminator` or user ID |
+| Slack | user ID or `@handle` |
+| Signal | phone number |
+| WebChat / other | display name or session label |
+
+Look up in `ringorag.stakeholder_identities`:
 ```sql
-SELECT s.id, s.name, s.telegram
-FROM ringorag.stakeholders s
-WHERE LOWER(s.telegram) = LOWER('<extracted_handle>')
-   OR LOWER(s.name) = LOWER('<extracted_name>');
+SELECT si.stakeholder_id, s.name
+FROM ringorag.stakeholder_identities si
+JOIN ringorag.stakeholders s ON s.id = si.stakeholder_id
+WHERE si.channel = '<channel>'
+  AND LOWER(si.identifier) = LOWER('<extracted_identifier>')
+ORDER BY si.confidence DESC
+LIMIT 1;
 ```
-If no match found → treat as `unknown` stakeholder with no permissions.
+
+**If match found:**
+- Update `last_seen_at = NOW()` on that identity row
+- Proceed with their `stakeholder_id`
+
+**If no match found:**
+- Identity = `unknown`, permission set = empty
+- Ringorag MAY attempt a fuzzy fallback: embed the display name → cosine similarity vs `stakeholders.name_embedding` (threshold 0.7); if confident match, use that stakeholder but set `confidence = 0.6` when recording the new identity
+- On any new confirmed identity observation (explicit or fuzzy-matched), INSERT into `stakeholder_identities` so future lookups are instant:
+```sql
+INSERT INTO ringorag.stakeholder_identities
+  (stakeholder_id, channel, identifier, confidence)
+VALUES (%s, %s, %s, %s)
+ON CONFLICT (channel, identifier) DO UPDATE
+  SET last_seen_at = NOW(),
+      confidence   = GREATEST(stakeholder_identities.confidence, EXCLUDED.confidence);
+```
+- Ringorag never deletes identity rows.
 
 ### Step 2 — Load their permissions
 
@@ -381,6 +408,7 @@ Which project does this belong to, and why?
 2. Insert into `ringorag.stakeholders` with name, role, contact info, notes
 3. Embed `name + role + notes` via Ollama → store as `name_embedding`
 4. If project specified → insert into `ringorag.stakeholder_projects`
+5. If any channel identifiers are provided (email, telegram, phone, etc.) → insert into `ringorag.stakeholder_identities` with `confidence = 1.0`
 
 **Assign as task owner:**
 - `ringorag.tasks.owner_id` is a FK to `ringorag.stakeholders.id`

@@ -175,6 +175,28 @@ CREATE TABLE IF NOT EXISTS ringorag.embeddings_log (
 );
 
 -- ============================================================
+-- STAKEHOLDER IDENTITIES
+-- Channel-specific identifiers. Used to detect the requester
+-- from any inbound channel. Grows over time as Ringorag
+-- observes new senders. Ringorag can INSERT/UPDATE, never DELETE.
+-- ============================================================
+CREATE TABLE IF NOT EXISTS ringorag.stakeholder_identities (
+  id             SERIAL PRIMARY KEY,
+  stakeholder_id INTEGER NOT NULL REFERENCES ringorag.stakeholders(id) ON DELETE CASCADE,
+  channel        VARCHAR(50)  NOT NULL,    -- telegram | email | whatsapp | discord | slack | signal | webchat | unknown
+  identifier     VARCHAR(512) NOT NULL,    -- @handle, email address, phone number, discord user#tag, etc.
+  label          VARCHAR(255),             -- optional note, e.g. "work email", "personal telegram"
+  confidence     NUMERIC(3,2) DEFAULT 1.0, -- 0.0–1.0; 1.0 = verified/explicit, lower = inferred
+  first_seen_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  last_seen_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (channel, identifier)
+);
+
+CREATE INDEX IF NOT EXISTS idx_si_stakeholder ON ringorag.stakeholder_identities(stakeholder_id);
+CREATE INDEX IF NOT EXISTS idx_si_channel     ON ringorag.stakeholder_identities(channel);
+CREATE INDEX IF NOT EXISTS idx_si_identifier  ON ringorag.stakeholder_identities(identifier);
+
+-- ============================================================
 -- PERMISSIONS
 -- Named action types. Ringorag can INSERT, never DELETE.
 -- ============================================================
