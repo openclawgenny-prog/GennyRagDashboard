@@ -32,7 +32,7 @@ PG_USER     = os.environ.get("POSTGRES_USER",     "andrei")
 PG_PASS     = os.environ.get("POSTGRES_PASSWORD", "PostgressGreenCat1!")
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST",       "ollama")
 OLLAMA_PORT = os.environ.get("OLLAMA_PORT",       "11434")
-EMBED_MODEL = os.environ.get("EMBED_MODEL",       "all-minilm:latest")
+EMBED_MODEL = os.environ.get("EMBED_MODEL",       "nomic-embed-text")
 API_HOST    = os.environ.get("HAYSTACK_API_HOST", "0.0.0.0")
 API_PORT    = int(os.environ.get("HAYSTACK_API_PORT", "8000"))
 
@@ -117,15 +117,18 @@ class ApiKeyMiddleware(BaseHTTPMiddleware):
             )
             cur = conn.cursor()
             cur.execute(
-                "SELECT u.id, u.username, u.is_admin, "
-                "COALESCE(ARRAY_AGG(pg.project_id) FILTER (WHERE pg.project_id IS NOT NULL), '{}') AS allowed_project_ids "
-                "FROM rag_users u "
-                "LEFT JOIN rag_user_groups_new ug ON ug.user_id = u.id "
-                "LEFT JOIN rag_project_groups pg ON pg.group_id = ug.group_id "
-                "WHERE u.api_key = %s GROUP BY u.id",
+                "SELECT id, username, is_admin FROM rag_users WHERE api_key = %s",
                 (api_key,)
             )
             row = cur.fetchone()
+            if row and not row["is_admin"]:
+                cur.execute(
+                    "SELECT project_id FROM haystack_user_projects WHERE user_id = %s",
+                    (row["id"],)
+                )
+                allowed_project_ids = [r["project_id"] for r in cur.fetchall()]
+            else:
+                allowed_project_ids = None  # admin sees all
             conn.close()
         except Exception as e:
             log.error(f"Auth DB error: {e}")
@@ -133,7 +136,7 @@ class ApiKeyMiddleware(BaseHTTPMiddleware):
         if not row:
             return JSONResponse(status_code=401, content={"error": "Unauthorized: invalid API key"})
         request.state.user = dict(row)
-        request.state.user["allowed_project_ids"] = None if row["is_admin"] else list(row["allowed_project_ids"])
+        request.state.user["allowed_project_ids"] = allowed_project_ids
         return await call_next(request)
 
 app.add_middleware(ApiKeyMiddleware)
