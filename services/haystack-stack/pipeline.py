@@ -2,7 +2,7 @@
 """
 Haystack v2 pipeline server
   - PgvectorDocumentStore  (postgres-pgvector)
-  - Embeddings via Ollama  (all-minilm:latest — already running in ollama container)
+  - Embeddings via Ollama  (nomic-embed-text, 768-dim)
   - FastAPI REST API
   - NO torch / NO sentence-transformers / NO CUDA
 """
