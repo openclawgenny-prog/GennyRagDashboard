@@ -372,7 +372,7 @@ Every file is registered in **`ringorag.source_files`** in Postgres.
 1. Save file to `originals/<uuid>_<name>` (UUID generated at save time)
 2. Compute SHA256 — check `source_files.content_hash` for dedup; skip if already indexed
 3. INSERT into `ringorag.source_files` (status=`pending`) — no project_id here
-4. INSERT into `ringorag.source_file_projects` (source_file_id, project_id) — one row per project this file belongs to; a file can be linked to multiple projects
+4. INSERT into `ringorag.source_file_projects` (source_file_id, project_id, added_by) — one row per project this file belongs to; `added_by` = person name or @telegram_nick extracted from request context, or `'unknown'` if not detectable; a file can be linked to multiple projects
 5. Write `meta/<uuid>.json` sidecar
 6. Extract text (e.g. pdftotext / tika), proceed through normal INGEST mode
 7. On successful Haystack index: UPDATE `source_files` SET `ingest_status='indexed'`, `haystack_doc_id=<id>`, `indexed_at=NOW()`

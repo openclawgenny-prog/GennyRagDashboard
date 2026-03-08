@@ -155,6 +155,7 @@ CREATE TABLE IF NOT EXISTS ringorag.source_file_projects (
   source_file_id INTEGER NOT NULL REFERENCES ringorag.source_files(id) ON DELETE CASCADE,
   project_id     INTEGER NOT NULL REFERENCES public.rag_projects(id) ON DELETE CASCADE,
   added_at       TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  added_by       VARCHAR(255) NOT NULL DEFAULT 'unknown',  -- person name, @telegram_nick, or 'unknown'
   PRIMARY KEY (source_file_id, project_id)
 );
 
