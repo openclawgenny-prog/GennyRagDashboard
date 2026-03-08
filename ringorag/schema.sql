@@ -124,35 +124,42 @@ CREATE TABLE IF NOT EXISTS ringorag.events (
 -- SOURCE FILES
 -- Original documents saved to /mnt/data_disk/data/rag-docs/originals/
 -- Meta sidecars saved to /mnt/data_disk/data/rag-docs/meta/<uuid>.json
+-- One file can belong to multiple projects via source_file_projects.
 -- ============================================================
 CREATE TABLE IF NOT EXISTS ringorag.source_files (
   id SERIAL PRIMARY KEY,
   uuid VARCHAR(36) NOT NULL UNIQUE,         -- UUID prefix used in filename
   original_filename VARCHAR(512),           -- original name before UUID prefix
-  file_path VARCHAR(1024) NOT NULL,         -- full path: /mnt/data_disk/data/rag-docs/originals/<uuid>_<name>
-  meta_path VARCHAR(1024),                  -- full path: /mnt/data_disk/data/rag-docs/meta/<uuid>.json
+  file_path VARCHAR(1024) NOT NULL,         -- full path: .../originals/<uuid>_<name>
+  meta_path VARCHAR(1024),                  -- full path: .../meta/<uuid>.json
   mime_type VARCHAR(100),                   -- e.g. application/pdf, text/plain
   file_size_bytes BIGINT,
   content_hash VARCHAR(64),                 -- SHA256 of file content for dedup
-  project_id INTEGER REFERENCES public.rag_projects(id) ON DELETE SET NULL,
   source_channel VARCHAR(100),              -- where file came from: upload, email, slack, etc.
   haystack_doc_id VARCHAR(255),             -- Haystack document ID of the indexed content
   ingest_status VARCHAR(50) DEFAULT 'pending',  -- pending, indexed, failed
-  ingest_error TEXT,                        -- error message if ingest_status = failed
+  ingest_error TEXT,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   indexed_at TIMESTAMP
 );
 
-CREATE INDEX IF NOT EXISTS idx_source_files_uuid        ON ringorag.source_files(uuid);
-CREATE INDEX IF NOT EXISTS idx_source_files_project     ON ringorag.source_files(project_id);
-CREATE INDEX IF NOT EXISTS idx_source_files_hash        ON ringorag.source_files(content_hash);
-CREATE INDEX IF NOT EXISTS idx_source_files_status      ON ringorag.source_files(ingest_status);
+CREATE INDEX IF NOT EXISTS idx_source_files_uuid   ON ringorag.source_files(uuid);
+CREATE INDEX IF NOT EXISTS idx_source_files_hash   ON ringorag.source_files(content_hash);
+CREATE INDEX IF NOT EXISTS idx_source_files_status ON ringorag.source_files(ingest_status);
 
--- Add source_file_id FK to tasks (nullable — not all tasks come from files)
-ALTER TABLE ringorag.tasks ADD COLUMN IF NOT EXISTS source_file_id INTEGER REFERENCES ringorag.source_files(id) ON DELETE SET NULL;
+-- ============================================================
+-- SOURCE FILE <-> PROJECT MAPPING (many-to-many)
+-- One document can be linked to multiple projects.
+-- ============================================================
+CREATE TABLE IF NOT EXISTS ringorag.source_file_projects (
+  source_file_id INTEGER NOT NULL REFERENCES ringorag.source_files(id) ON DELETE CASCADE,
+  project_id     INTEGER NOT NULL REFERENCES public.rag_projects(id) ON DELETE CASCADE,
+  added_at       TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (source_file_id, project_id)
+);
 
--- Add source_file_id FK to events
-ALTER TABLE ringorag.events ADD COLUMN IF NOT EXISTS source_file_id INTEGER REFERENCES ringorag.source_files(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_sfp_project     ON ringorag.source_file_projects(project_id);
+CREATE INDEX IF NOT EXISTS idx_sfp_source_file ON ringorag.source_file_projects(source_file_id);
 
 -- ============================================================
 -- EMBEDDINGS LOG (dedup + audit)
