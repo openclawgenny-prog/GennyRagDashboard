@@ -169,6 +169,11 @@ The `runId` must be: `{label}-{timestamp}` where timestamp is `int(time.time())`
 
 ### Python Helper
 
+> ⚠️ **Critical:** the plan file MUST use `"label"` and `"items"` — not `"plan"`, `"steps"`, or any other keys. The dashboard matches plans to PM sessions by `label` field.
+>
+> ❌ Wrong: `{ "plan": "pm-foo", "steps": [...] }`  
+> ✅ Correct: `{ "runId": "pm-foo-123", "label": "pm-foo", "items": [...] }`
+
 ```python
 import json, time, os
 
@@ -368,10 +373,29 @@ sessions_spawn(
     agentId="coding-engineer",   # or lead-developer, tester-debugger, etc.
     runtime="subagent",
     mode="run",
-    label="<project>-<role>-<n>",
+    label="<project>-<role>-<n>",   # ⚠️ MUST start with the stripped PM label (see below)
     task="<full task with ALL context>"
 )
 ```
+
+### 🏷️ Child Label Convention — Required for Dashboard Hierarchy
+
+The Workspace Dashboard (port 8002) builds the agent hierarchy by matching child labels to the PM label.
+
+**Rule:** If your PM session label is `pm-my-project`, then strip the `pm-` prefix → `my-project`. All child agent labels **must** start with `my-project-`:
+
+```
+PM label:               pm-my-project
+Coder label:            my-project-coder-1       ✅
+Tester label:           my-project-tester-1      ✅
+Lead Dev label:         my-project-lead-1        ✅
+
+Wrong (won't appear under PM):
+  label="ringorag-coder-1"   (doesn't start with stripped PM label)
+  label="coder-1"            (no PM prefix at all)
+```
+
+If your label was set by the spawner (e.g. `pm-ringorag-impl`), your children must use `ringorag-impl-coder-1`, `ringorag-impl-tester-1`, etc.
 
 **Every task prompt MUST include:**
 1. Role declaration: `"You are the [ROLE] for [PROJECT]."`
