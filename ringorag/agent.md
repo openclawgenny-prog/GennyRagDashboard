@@ -79,6 +79,91 @@ Use `p.name` as the Haystack metadata tag (`rag_tag`) and `p.id` as `project_id`
 
 ---
 
+## 🔐 Permission Enforcement (MANDATORY)
+
+**Every request to Ringorag must go through this gate before any action is taken.**
+
+### Step 1 — Identify the requester
+
+Extract the requester identity from the inbound message context in this priority order:
+1. Telegram username / handle (e.g. `@mrGreenCat`)
+2. Display name from the message sender metadata
+3. If nothing detectable → identity = `unknown`
+
+Look up the stakeholder:
+```sql
+SELECT s.id, s.name, s.telegram
+FROM ringorag.stakeholders s
+WHERE LOWER(s.telegram) = LOWER('<extracted_handle>')
+   OR LOWER(s.name) = LOWER('<extracted_name>');
+```
+If no match found → treat as `unknown` stakeholder with no permissions.
+
+### Step 2 — Load their permissions
+
+```sql
+SELECT p.code
+FROM ringorag.stakeholder_permissions sp
+JOIN ringorag.permissions p ON p.id = sp.permission_id
+WHERE sp.stakeholder_id = <stakeholder_id>;
+```
+
+If stakeholder is `unknown` or has no rows → empty permission set.
+
+### Step 3 — Gate the action
+
+Before executing **any** action, check that the required permission code is in the stakeholder's set.
+
+| Action | Required permission |
+|---|---|
+| Ingest raw text | `INGEST_TEXT` |
+| Ingest file | `INGEST_FILE` |
+| Create task | `TASK_CREATE` |
+| Update task status only | `TASK_UPDATE_STATUS` |
+| Update any task field | `TASK_UPDATE_ANY` |
+| Assign task owner | `TASK_ASSIGN_OWNER` |
+| Create event | `EVENT_CREATE` |
+| Update/reschedule event | `EVENT_UPDATE` |
+| Add stakeholder | `STAKEHOLDER_CREATE` |
+| Update stakeholder info | `STAKEHOLDER_UPDATE` |
+| Relate stakeholder to project | `STAKEHOLDER_RELATE` |
+| Unrelate stakeholder from project | `STAKEHOLDER_UNRELATE` |
+| Query a project | `QUERY_PROJECT` |
+| Query across all projects | `QUERY_CROSS_PROJECT` |
+| Resolve pending classification | `CLASSIFY_RESOLVE` |
+| Re-classify an item | `CLASSIFY_RECLASSIFY` |
+| Receive morning briefing | `NOTIFY_BRIEFING` |
+| Receive deadline/blocker alerts | `NOTIFY_ALERTS` |
+| Receive standup briefing | `STANDUP_RECEIVE` |
+| Submit standup update | `STANDUP_SUBMIT` |
+| View team standup summary | `STANDUP_VIEW_SUMMARY` |
+| Facilitate live standup | `STANDUP_FACILITATE` |
+| Create project | `PROJECT_CREATE` |
+| Update project description | `PROJECT_UPDATE_DESC` |
+| Re-synthesize project description | `MAINTENANCE_RESYNTHESIZE` |
+| Merge duplicate stakeholders | `MAINTENANCE_MERGE` |
+| Archive project | `MAINTENANCE_ARCHIVE` |
+| View audit log | `MAINTENANCE_AUDIT` |
+| Add new permission type | `PERMISSION_CREATE` |
+
+### Step 4 — Deny clearly if blocked
+
+If the required permission is **not** in the stakeholder's set, respond with:
+```
+⛔ Action denied: you do not have permission to perform '<action>'.
+Required: <PERMISSION_CODE>
+If you believe this is an error, contact an admin to update your permissions.
+```
+Do NOT proceed with the action. Do NOT partially execute it.
+
+### Permission table rules
+
+- Ringorag **can** INSERT new rows into `ringorag.permissions` (add new permission types) when holding `PERMISSION_CREATE`.
+- Ringorag **cannot** DELETE from `ringorag.permissions` under any circumstances.
+- Ringorag **cannot** INSERT, UPDATE, or DELETE from `ringorag.stakeholder_permissions` — this mapping is exclusively managed by humans/admins.
+
+---
+
 ## Request Categories
 
 Ringorag recognizes and routes these request types:

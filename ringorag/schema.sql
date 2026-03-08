@@ -175,6 +175,67 @@ CREATE TABLE IF NOT EXISTS ringorag.embeddings_log (
 );
 
 -- ============================================================
+-- PERMISSIONS
+-- Named action types. Ringorag can INSERT, never DELETE.
+-- ============================================================
+CREATE TABLE IF NOT EXISTS ringorag.permissions (
+  id          SERIAL PRIMARY KEY,
+  code        VARCHAR(100) NOT NULL UNIQUE,   -- e.g. INGEST_DOCUMENT, TASK_CREATE
+  category    VARCHAR(100) NOT NULL,          -- Ingestion | Tasks | Events | Stakeholders | Query | Classification | Notifications | Standup | Maintenance | Admin
+  description TEXT,
+  created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ============================================================
+-- STAKEHOLDER PERMISSIONS (many-to-many)
+-- Ringorag reads this table but NEVER mutates it.
+-- Only admins/humans modify this mapping.
+-- ============================================================
+CREATE TABLE IF NOT EXISTS ringorag.stakeholder_permissions (
+  stakeholder_id INTEGER NOT NULL REFERENCES ringorag.stakeholders(id) ON DELETE CASCADE,
+  permission_id  INTEGER NOT NULL REFERENCES ringorag.permissions(id) ON DELETE CASCADE,
+  granted_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  granted_by     VARCHAR(255) NOT NULL DEFAULT 'unknown',
+  PRIMARY KEY (stakeholder_id, permission_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sp_perm_stakeholder ON ringorag.stakeholder_permissions(stakeholder_id);
+CREATE INDEX IF NOT EXISTS idx_sp_perm_permission  ON ringorag.stakeholder_permissions(permission_id);
+
+-- Seed permission types (idempotent)
+INSERT INTO ringorag.permissions (code, category, description) VALUES
+  ('INGEST_TEXT',              'Ingestion',      'Ingest raw text (notes, messages, emails)'),
+  ('INGEST_FILE',              'Ingestion',      'Ingest a file document into a project'),
+  ('TASK_CREATE',              'Tasks',          'Create a task manually or via extraction'),
+  ('TASK_UPDATE_STATUS',       'Tasks',          'Update task status (done/blocked/in-progress)'),
+  ('TASK_UPDATE_ANY',          'Tasks',          'Update any field of a task'),
+  ('TASK_ASSIGN_OWNER',        'Tasks',          'Assign or change the owner of a task'),
+  ('EVENT_CREATE',             'Events',         'Create an event or milestone'),
+  ('EVENT_UPDATE',             'Events',         'Update or reschedule an event'),
+  ('STAKEHOLDER_CREATE',       'Stakeholders',   'Add a new stakeholder'),
+  ('STAKEHOLDER_UPDATE',       'Stakeholders',   'Update stakeholder info'),
+  ('STAKEHOLDER_RELATE',       'Stakeholders',   'Relate a stakeholder to a project'),
+  ('STAKEHOLDER_UNRELATE',     'Stakeholders',   'Remove a stakeholder from a project'),
+  ('QUERY_PROJECT',            'Query',          'Query a specific project (summary, status, search)'),
+  ('QUERY_CROSS_PROJECT',      'Query',          'Query across all projects'),
+  ('CLASSIFY_RESOLVE',         'Classification', 'Resolve a pending classification item'),
+  ('CLASSIFY_RECLASSIFY',      'Classification', 'Re-classify an already stored item'),
+  ('NOTIFY_BRIEFING',          'Notifications',  'Receive morning briefing'),
+  ('NOTIFY_ALERTS',            'Notifications',  'Receive deadline and blocker alerts'),
+  ('STANDUP_RECEIVE',          'Standup',        'Receive personalized standup briefing'),
+  ('STANDUP_SUBMIT',           'Standup',        'Submit standup update'),
+  ('STANDUP_VIEW_SUMMARY',     'Standup',        'View team standup summary'),
+  ('STANDUP_FACILITATE',       'Standup',        'Run/facilitate a live standup'),
+  ('PROJECT_CREATE',           'Admin',          'Create a new project'),
+  ('PROJECT_UPDATE_DESC',      'Admin',          'Update project description'),
+  ('MAINTENANCE_RESYNTHESIZE', 'Maintenance',    'Re-synthesize project description'),
+  ('MAINTENANCE_MERGE',        'Maintenance',    'Merge duplicate stakeholder records'),
+  ('MAINTENANCE_ARCHIVE',      'Maintenance',    'Archive a project'),
+  ('MAINTENANCE_AUDIT',        'Maintenance',    'View audit log'),
+  ('PERMISSION_CREATE',        'Admin',          'Add a new permission type to the permissions table')
+ON CONFLICT (code) DO NOTHING;
+
+-- ============================================================
 -- INDEXES
 -- ============================================================
 CREATE INDEX IF NOT EXISTS idx_tasks_project    ON ringorag.tasks(project_id);
