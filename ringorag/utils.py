@@ -46,7 +46,7 @@ def embed_text(cfg, text: str):
     def _call():
         resp = requests.post(
             cfg.ollama_embed,
-            json={"model": cfg.ollama_model, "prompt": text},
+            json={"model": getattr(cfg, "ollama_embed_model", cfg.ollama_model), "prompt": text},
             timeout=30,
         )
         resp.raise_for_status()

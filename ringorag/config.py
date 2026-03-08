@@ -63,6 +63,7 @@ class RingoragConfig:
     # Ollama
     ollama_url        = _env["RINGORAG_OLLAMA_URL"]
     ollama_model      = _env["RINGORAG_OLLAMA_MODEL"]
+    ollama_embed_model = _env.get("RINGORAG_OLLAMA_EMBED_MODEL", _env["RINGORAG_OLLAMA_MODEL"])
     ollama_dim        = int(_env["RINGORAG_OLLAMA_EMBED_DIM"])
     _ollama_embed_path = _env["RINGORAG_OLLAMA_EMBED_PATH"]
 
