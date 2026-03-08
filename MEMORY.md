@@ -9,7 +9,8 @@
 ## Infrastructure
 - **Host:** andrei-Venus-series (192.168.178.53), Linux 6.17
 - **Portainer:** http://127.0.0.1:9000, API Key: ptr_KIihZqMjydnFofN4j/ypFBa8di1xT9JnXiL4gkQy0R4=, Endpoint ID: 3
-- **Ollama:** running on bridge network (172.17.0.2:11434), model: all-minilm:latest
+- **Gateway:** http://127.0.0.1:18789, token: `188fbc1f92735e5baf0b2a0d9c9c3e19ae89424e96e5ba1a`
+- **Ollama:** running on bridge network (172.17.0.2:11434), models: all-minilm:latest (embeddings), qwen3:8b (chat/coding)
 - **Postgres/pgvector:** container postgres-pgvector-db-1, network: postgres-pgvector_default, db: vectordb, user: andrei
 - **Haystack:** stack ID=50, image deepset/haystack:base-v2.12.1, port 8000, pipeline at haystack_app volume, connects to postgres + ollama
 - **AgentMail:** inbox openclawgenny@agentmail.to (Genny), API key in ~/.openclaw/workspace/.env
@@ -29,7 +30,7 @@
 ## Behaviors & Preferences
 ### Morning Greeting (first message of the day)
 - **Skill:** `morning-greeting` at `~/.openclaw/workspace/skills/morning-greeting/`
-- **Trigger:** First message of the day after 07:00 local time, when `memory/heartbeat-state.json` → `morning_greeting_date` ≠ today
+- **Trigger:** First message of the day after 05:30 local time, when `memory/heartbeat-state.json` → `morning_greeting_date` ≠ today
 - **Action:** Spawn a subagent using the morning-greeting skill; it collects weather, news, tips, and Word of the Day, then delivers the full briefing
 - Full briefing spec is in the skill's SKILL.md — do not duplicate it here
 

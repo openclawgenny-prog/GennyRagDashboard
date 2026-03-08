@@ -38,21 +38,37 @@ class RingoragConfig:
                 f"@{self.pg_host}:{self.pg_port}/{self.pg_db}")
 
     # Haystack
-    haystack_url     = _env["RINGORAG_HAYSTACK_URL"]
-    haystack_index   = _env["RINGORAG_HAYSTACK_URL"] + _env["RINGORAG_HAYSTACK_INDEX_PATH"]
-    haystack_search  = _env["RINGORAG_HAYSTACK_URL"] + _env["RINGORAG_HAYSTACK_SEARCH_PATH"]
-    haystack_health  = _env["RINGORAG_HAYSTACK_URL"] + _env["RINGORAG_HAYSTACK_HEALTH_PATH"]
-    haystack_api_key = _env.get("RINGORAG_HAYSTACK_API_KEY", "")
+    haystack_url      = _env["RINGORAG_HAYSTACK_URL"]
+    haystack_api_key  = _env.get("RINGORAG_HAYSTACK_API_KEY", "")
+    _haystack_index_path  = _env["RINGORAG_HAYSTACK_INDEX_PATH"]
+    _haystack_search_path = _env["RINGORAG_HAYSTACK_SEARCH_PATH"]
+    _haystack_health_path = _env["RINGORAG_HAYSTACK_HEALTH_PATH"]
+
+    @property
+    def haystack_index(self):
+        return self.haystack_url + self._haystack_index_path
+
+    @property
+    def haystack_search(self):
+        return self.haystack_url + self._haystack_search_path
+
+    @property
+    def haystack_health(self):
+        return self.haystack_url + self._haystack_health_path
 
     @property
     def haystack_headers(self):
         return {"X-API-Key": self.haystack_api_key} if self.haystack_api_key else {}
 
     # Ollama
-    ollama_url       = _env["RINGORAG_OLLAMA_URL"]
-    ollama_embed     = _env["RINGORAG_OLLAMA_URL"] + _env["RINGORAG_OLLAMA_EMBED_PATH"]
-    ollama_model     = _env["RINGORAG_OLLAMA_MODEL"]
-    ollama_dim       = int(_env["RINGORAG_OLLAMA_EMBED_DIM"])
+    ollama_url        = _env["RINGORAG_OLLAMA_URL"]
+    ollama_model      = _env["RINGORAG_OLLAMA_MODEL"]
+    ollama_dim        = int(_env["RINGORAG_OLLAMA_EMBED_DIM"])
+    _ollama_embed_path = _env["RINGORAG_OLLAMA_EMBED_PATH"]
+
+    @property
+    def ollama_embed(self):
+        return self.ollama_url + self._ollama_embed_path
 
     # Portainer
     portainer_url    = _env["RINGORAG_PORTAINER_URL"]
@@ -62,11 +78,25 @@ class RingoragConfig:
     # RAG
     rag_group        = _env["RINGORAG_RAG_GROUP"]
     classify_threshold = float(_env["RINGORAG_CLASSIFY_THRESHOLD"])
+    identity_confidence_threshold = float(_env.get("RINGORAG_IDENTITY_CONFIDENCE_THRESHOLD", "0.7"))
 
     # Agent
     plan_dir         = _env["RINGORAG_PLAN_DIR"]
     workspace        = _env["RINGORAG_WORKSPACE"]
     lookahead_days   = int(_env["RINGORAG_LOOKAHEAD_DAYS"])
+
+    def __repr__(self):
+        return (
+            f"RingoragConfig("
+            f"pg_host={self.pg_host!r}, pg_db={self.pg_db!r}, pg_user={self.pg_user!r}, "
+            f"pg_password='***', "
+            f"haystack_url={self.haystack_url!r}, "
+            f"ollama_url={self.ollama_url!r}, "
+            f"rag_group={self.rag_group!r})"
+        )
+
+    def __str__(self):
+        return self.__repr__()
 
 
 cfg = RingoragConfig()

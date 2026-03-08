@@ -270,3 +270,31 @@ CREATE INDEX IF NOT EXISTS idx_events_project   ON ringorag.events(project_id);
 CREATE INDEX IF NOT EXISTS idx_events_date      ON ringorag.events(date);
 
 CREATE INDEX IF NOT EXISTS idx_embeddings_log_source ON ringorag.embeddings_log(source_type, source_id);
+
+-- ============================================================
+-- MIGRATION: embeddings_log UNIQUE constraint
+-- ============================================================
+ALTER TABLE ringorag.embeddings_log
+  ADD CONSTRAINT uq_embeddings_log_source UNIQUE (source_type, source_id, content_hash);
+
+-- ============================================================
+-- MIGRATION: events.source_file_id
+-- ============================================================
+ALTER TABLE ringorag.events
+  ADD COLUMN IF NOT EXISTS source_file_id INTEGER REFERENCES ringorag.source_files(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_events_source_file ON ringorag.events(source_file_id);
+
+-- ============================================================
+-- MIGRATION: tasks.updated_at
+-- ============================================================
+ALTER TABLE ringorag.tasks ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+
+CREATE OR REPLACE FUNCTION ringorag.set_updated_at()
+RETURNS TRIGGER AS $$
+BEGIN NEW.updated_at = CURRENT_TIMESTAMP; RETURN NEW; END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_tasks_updated_at ON ringorag.tasks;
+CREATE TRIGGER trg_tasks_updated_at
+  BEFORE UPDATE ON ringorag.tasks
+  FOR EACH ROW EXECUTE FUNCTION ringorag.set_updated_at();

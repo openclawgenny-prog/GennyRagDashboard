@@ -382,6 +382,9 @@ body{font:13.5px/1.4 var(--font);background:var(--bg);color:var(--text);display:
   </div>
 </div>
 
+<script>
+const S = { groups: [], projectId: null, groupName: null, projectName: null, user: null, isAdmin: false };
+
 async function api(url, opts={}) {
   const r = await fetch(url, {headers:{'Content-Type':'application/json'}, ...opts});
   if (!r.ok) { const e = await r.text(); throw new Error(e); }
@@ -959,7 +962,7 @@ async function fetchStats() {
   } catch(e) {}
 }
 
-function pollIndexing(docId) {
+async function pollIndexing(docId) {
   const iv = setInterval(async () => {
     try {
       const d = await api('/api/documents/'+docId);

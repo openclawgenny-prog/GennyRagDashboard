@@ -1,6 +1,6 @@
 ---
 name: morning-greeting
-description: "Deliver a rich morning briefing to the user on their first message of the day (after 07:00 local time). Spawn a subagent using this skill when the user sends their first message in the morning after a night gap, and no morning greeting has been delivered today yet. The briefing includes date greeting, planned tasks, Den Haag weather, freezing pipe warning, world news headlines, AI news headlines, OpenClaw tips, and a Dutch Word of the Day. Track delivery in memory/heartbeat-state.json under key morning_greeting_date. Do NOT trigger if morning_greeting_date equals today's date."
+description: "Deliver a rich morning briefing to the user on their first message of the day (after 05:30 local time). Spawn a subagent using this skill when the user sends their first message in the morning after a night gap, and no morning greeting has been delivered today yet. The briefing includes date greeting, planned tasks, Den Haag weather, freezing pipe warning, world news headlines, AI news headlines, OpenClaw tips, and a Dutch Word of the Day. Track delivery in memory/heartbeat-state.json under key morning_greeting_date. Do NOT trigger if morning_greeting_date equals today's date."
 ---
 
 # Morning Greeting Skill
@@ -8,7 +8,7 @@ description: "Deliver a rich morning briefing to the user on their first message
 Deliver a complete morning briefing for Andrei (MrGreen), Den Haag, Netherlands. Timezone: Europe/Amsterdam.
 
 ## Trigger Conditions
-- First message of the day after 07:00 local time
+- First message of the day after 05:30 local time
 - `memory/heartbeat-state.json` → `morning_greeting_date` ≠ today's date (YYYY-MM-DD)
 - If already delivered today, skip entirely
 
