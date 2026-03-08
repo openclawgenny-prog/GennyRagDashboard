@@ -26,7 +26,7 @@ The Haystack `AiPilots` group is shared. All Ringorag documents are pushed there
 - **User:** `andrei`
 - **Password:** (none)
 - **Password:** `PostgressGreenCat1!`
-- **Connection:** `psycopg2.connect(host='172.21.0.2', user='andrei', dbname='vectordb', password='PostgressGreenCat1!')`
+- **Connection:** `psycopg2.connect(host='127.0.0.1', user='andrei', dbname='vectordb', password='PostgressGreenCat1!')`
 - **Schema location:** `schema.sql` (in this repo)
 - **Tables:** projects, tasks, events, embeddings_log
 - **Vector column:** tasks.content_embedding (384-dim via pgvector)
