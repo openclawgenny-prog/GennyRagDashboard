@@ -114,6 +114,40 @@ CREATE TABLE IF NOT EXISTS ringorag.events (
 );
 
 -- ============================================================
+-- SOURCE FILES
+-- Original documents saved to /mnt/data_disk/data/rag-docs/originals/
+-- Meta sidecars saved to /mnt/data_disk/data/rag-docs/meta/<uuid>.json
+-- ============================================================
+CREATE TABLE IF NOT EXISTS ringorag.source_files (
+  id SERIAL PRIMARY KEY,
+  uuid VARCHAR(36) NOT NULL UNIQUE,         -- UUID prefix used in filename
+  original_filename VARCHAR(512),           -- original name before UUID prefix
+  file_path VARCHAR(1024) NOT NULL,         -- full path: /mnt/data_disk/data/rag-docs/originals/<uuid>_<name>
+  meta_path VARCHAR(1024),                  -- full path: /mnt/data_disk/data/rag-docs/meta/<uuid>.json
+  mime_type VARCHAR(100),                   -- e.g. application/pdf, text/plain
+  file_size_bytes BIGINT,
+  content_hash VARCHAR(64),                 -- SHA256 of file content for dedup
+  project_id INTEGER REFERENCES public.rag_projects(id) ON DELETE SET NULL,
+  source_channel VARCHAR(100),              -- where file came from: upload, email, slack, etc.
+  haystack_doc_id VARCHAR(255),             -- Haystack document ID of the indexed content
+  ingest_status VARCHAR(50) DEFAULT 'pending',  -- pending, indexed, failed
+  ingest_error TEXT,                        -- error message if ingest_status = failed
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  indexed_at TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_source_files_uuid        ON ringorag.source_files(uuid);
+CREATE INDEX IF NOT EXISTS idx_source_files_project     ON ringorag.source_files(project_id);
+CREATE INDEX IF NOT EXISTS idx_source_files_hash        ON ringorag.source_files(content_hash);
+CREATE INDEX IF NOT EXISTS idx_source_files_status      ON ringorag.source_files(ingest_status);
+
+-- Add source_file_id FK to tasks (nullable — not all tasks come from files)
+ALTER TABLE ringorag.tasks ADD COLUMN IF NOT EXISTS source_file_id INTEGER REFERENCES ringorag.source_files(id) ON DELETE SET NULL;
+
+-- Add source_file_id FK to events
+ALTER TABLE ringorag.events ADD COLUMN IF NOT EXISTS source_file_id INTEGER REFERENCES ringorag.source_files(id) ON DELETE SET NULL;
+
+-- ============================================================
 -- EMBEDDINGS LOG (dedup + audit)
 -- ============================================================
 CREATE TABLE IF NOT EXISTS ringorag.embeddings_log (

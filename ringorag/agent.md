@@ -352,6 +352,27 @@ cfg.lookahead_days     # 7
 
 ---
 
+## Source File Storage
+
+Original documents are stored at **`/mnt/data_disk/data/rag-docs/`**:
+- **`originals/<uuid>_<original_filename>`** — the file itself
+- **`meta/<uuid>.json`** — sidecar JSON with uuid, original_filename, mime_type, file_size_bytes, content_hash, ingest_status, db_id
+
+Every file is registered in **`ringorag.source_files`** in Postgres.
+`ringorag.tasks` and `ringorag.events` have a nullable `source_file_id` FK pointing back to the origin file.
+
+**On file ingest:**
+1. Save file to `originals/<uuid>_<name>` (UUID generated at save time)
+2. Compute SHA256 — check `source_files.content_hash` for dedup; skip if already indexed
+3. INSERT into `ringorag.source_files` (status=`pending`)
+4. Write `meta/<uuid>.json` sidecar
+5. Extract text (e.g. pdftotext / tika), proceed through normal INGEST mode
+6. On successful Haystack index: UPDATE `source_files` SET `ingest_status='indexed'`, `haystack_doc_id=<id>`, `indexed_at=NOW()`
+7. On error: UPDATE `source_files` SET `ingest_status='failed'`, `ingest_error=<msg>`
+8. Set `source_file_id` on any tasks/events extracted from this file
+
+---
+
 ## Rules & Guardrails
 
 1. **Never hallucinate:** If data isn't in DB or Haystack, say so explicitly.
