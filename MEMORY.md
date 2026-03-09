@@ -34,6 +34,10 @@
 - **Action:** Spawn a subagent using the morning-greeting skill; it collects weather, news, tips, and Word of the Day, then delivers the full briefing
 - Full briefing spec is in the skill's SKILL.md — do not duplicate it here
 
+## To Watch / Learn
+- **OpenClaw Full Course (TechWithTim)** — YouTube, covers setup, skills, voice, memory. Search "OpenClaw Full Course TechWithTim". (noted 2026-03-09)
+- **Enable OpenClaw auth** — currently off by default; go through auth setup once to secure the instance. (noted 2026-03-09)
+
 ## Notes
 - Andrei has a sauna with pipes that can freeze — warn if temps drop below ~2°C
 - Disk usage at 89% (67/79 GB) as of 2026-03-04 — needs cleanup
