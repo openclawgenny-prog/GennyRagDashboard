@@ -6,7 +6,17 @@
 - **Timezone:** Europe/Amsterdam (GMT+1)
 - **Location:** Den Haag, Netherlands
 
-## Infrastructure
+## Docker Access Rule — IMPORTANT
+- **Never use `docker` CLI or Docker socket directly** — agents do not have access to the system Docker daemon
+- **Always use Portainer API** for all container/stack operations
+- Portainer: http://127.0.0.1:9000, API Key: ptr_KIihZqMjydnFofN4j/ypFBa8di1xT9JnXiL4gkQy0R4=, Endpoint ID: 3
+- Stack deploy: `POST /api/stacks/create/standalone/string`
+- Stack list: `GET /api/stacks`
+- Container list: `GET /api/endpoints/3/docker/containers/json`
+- Container restart: `POST /api/endpoints/3/docker/containers/{id}/restart`
+- This applies to main agent AND all subagents (coder, tester, sysadmin, PM, etc.)
+
+
 - **Host:** andrei-Venus-series (192.168.178.53), Linux 6.17
 - **Portainer:** http://127.0.0.1:9000, API Key: ptr_KIihZqMjydnFofN4j/ypFBa8di1xT9JnXiL4gkQy0R4=, Endpoint ID: 3
 - **Gateway:** http://127.0.0.1:18789, token: `188fbc1f92735e5baf0b2a0d9c9c3e19ae89424e96e5ba1a`
@@ -38,6 +48,6 @@
 - **OpenClaw Full Course (TechWithTim)** — YouTube, covers setup, skills, voice, memory. Search "OpenClaw Full Course TechWithTim". (noted 2026-03-09)
 - **Enable OpenClaw auth** — currently off by default; go through auth setup once to secure the instance. (noted 2026-03-09)
 
-## Notes
+## Infrastructure Notes
 - Andrei has a sauna with pipes that can freeze — warn if temps drop below ~2°C
 - Disk usage at 89% (67/79 GB) as of 2026-03-04 — needs cleanup

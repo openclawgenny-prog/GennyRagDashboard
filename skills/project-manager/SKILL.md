@@ -59,6 +59,7 @@ exec("python3 -c \"task = '...'; print(task)\"")
 - [ ] Tester ran with browser evidence (agent-browser screenshots)?
 - [ ] All tests are PASS — or failing tests were re-sent to coder and re-tested?
 - [ ] There is a final git commit hash you can cite?
+- [ ] `subagents(action="list")` shows zero running agents for this task?
 
 **If any box is NO → you are not done. Keep going.**
 
@@ -68,6 +69,54 @@ exec("python3 -c \"task = '...'; print(task)\"")
 2. **Never stop after design/architecture phases** — specs are inputs to coding, not deliverables. Specs without code = nothing shipped.
 3. **Never declare "Phase N complete, ready for Phase N+1"** — you own all phases. Complete them all before reporting.
 4. **Never report success without a git commit hash** — no hash = coder didn't finish.
+5. **Never report done while a subagent is still running** — always call `subagents(action="list")` before your final report. If any agent you spawned shows `running`, wait or steer it first.
+
+---
+
+## ⏱️ Wait Protocol — After Every Spawn
+
+After spawning any specialist, you MUST wait for it to finish before proceeding:
+
+```python
+# After spawning, poll until done or timed out
+import time
+
+def wait_for_agent(label, timeout_minutes, steer_message=None):
+    """
+    Poll subagents list every 30s until the agent with matching label
+    shows status 'done' or 'failed', or timeout is reached.
+    """
+    deadline = time.time() + (timeout_minutes * 60)
+    while time.time() < deadline:
+        result = subagents(action="list")
+        for agent in result.get("active", []):
+            if agent["label"] == label:
+                # Still running — wait
+                time.sleep(30)
+                break
+        else:
+            # Not in active list = finished
+            return "done"
+    # Timeout reached
+    if steer_message:
+        subagents(action="steer", target=label, message=steer_message)
+        time.sleep(60)  # Give it one more minute after steer
+    return "timeout"
+```
+
+**Timeout thresholds per role:**
+
+| Role | Normal timeout | Steer message if stuck |
+|---|---|---|
+| UX Designer | 8 min | "Stop designing. Output UX_SPEC.md now with what you have." |
+| Solution Architect | 6 min | "Stop analysing. Write ARCH.md now with what you have." |
+| Coding Engineer | 15 min | "⚠️ STALL. Stop planning. Make file changes NOW. No more analysis." |
+| Tester | 10 min | "STOP using Docker/docker-compose. App is already running at http://localhost:[PORT]. Use agent-browser directly on that URL." |
+| Lead Developer | 20 min | "Stop. Write what you have fixed so far, commit, report." |
+
+**After steer:** wait 2 more minutes. If still `running` → kill with `subagents(action="kill", target=label)` and re-spawn with a corrected brief.
+
+**Common tester stall cause:** Tester tries `docker compose up` or `docker` CLI — **Docker is not available to agents**. Always include in tester briefs: "Do NOT use Docker CLI. App is already running at http://localhost:PORT."
 
 ---
 
@@ -435,6 +484,8 @@ Report: HTTP status from verify, commit hash, any issues.
 ```
 You are the QA Tester for [PROJECT].
 App: http://127.0.0.1:[PORT]
+
+⚠️ DO NOT use Docker, docker-compose, or any container commands. The app is already running at the URL above. If you cannot reach it, report FAIL — do not try to start it yourself.
 
 ## Tests
 T1: [action] — PASS if [condition]
