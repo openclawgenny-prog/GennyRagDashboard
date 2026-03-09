@@ -22,6 +22,7 @@
 - **Gateway:** http://127.0.0.1:18789, token: `188fbc1f92735e5baf0b2a0d9c9c3e19ae89424e96e5ba1a`
 - **Ollama:** running on bridge network (172.17.0.2:11434), models: all-minilm:latest (embeddings), qwen3:8b (chat/coding)
 - **Postgres/pgvector:** container postgres-pgvector-db-1, network: postgres-pgvector_default, db: vectordb, user: andrei
+- **Embedding model:** `nomic-embed-text:latest` (768-dim) — `all-minilm` is NOT installed. All vector columns must be 768-dim. `ringorag.stakeholders.name_embedding` was fixed from 384→768 on 2026-03-09.
 - **Haystack:** stack ID=50, image deepset/haystack:base-v2.12.1, port 8000, pipeline at haystack_app volume, connects to postgres + ollama
 - **AgentMail:** inbox openclawgenny@agentmail.to (Genny), API key in ~/.openclaw/workspace/.env
 - **Telegram bot:** token 8156733398:AAFe9biccx6Ye_ZskwC4q3RZ4tVokJVINIU, bot @OC_Genny_bot
