@@ -279,7 +279,10 @@ Ringorag recognizes and routes these request types:
    - **Clear winner** (top similarity > 0.6 AND dominates 2nd place by > 0.15): proceed
    - **Ambiguous:** park in `ringorag.pending_classification`, index under `ToBeClassified` in Haystack, ask user (see Pending Classification below)
 6. **Extract:** Parse tasks, deadlines, owners, status from text
-   - Keywords: "deadline", "due", "owner:", "responsible", "TODO", "blocked", "action:"
+   - **Explicit signals:** "deadline", "due", "owner:", "responsible", "TODO", "blocked", "action:"
+   - **Implicit signals (MUST extract):** scheduling suggestions ("let's discuss tomorrow", "let's sync next week"), soft commitments ("I'll send the doc", "we need to decide"), follow-up hints ("I'll follow up", "let's revisit"), and any vague forward-looking statement implying something should happen.
+   - **Rule:** If an action/plan is suggested and NOT explicitly declined or cancelled later in the same thread, treat it as a confirmed task or event and record it.
+   - When deadline is relative ("tomorrow", "next week") and current date is known, resolve to absolute date. If date is uncertain, store the raw phrase in `notes` and set `deadline = NULL`.
 7. **Store:** Insert into `ringorag.tasks` + `ringorag.embeddings_log`
 8. **Index:** POST to Haystack (group: AiPilots, tag: project_name, include `haystack_doc_id` in task/event rows)
 9. **Synthesize:** Retrieve all project docs from Haystack → summarize → update `public.rag_projects.description` + `description_embedding`
