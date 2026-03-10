@@ -61,12 +61,6 @@ PROJECT_MGMT_PATTERNS = [
     r'\bupdate\s+project\b',
     r'\blist\s+projects?\b',
     r'\bshow\s+projects?\b',
-    r'\bdeadline\s+for\b',
-    r'\bset\s+deadline\b',
-    r'\bproject\s+deadline\b',
-    r'\bpick\s+(a\s+)?date\b',
-    r'\bstart\s+date\b',
-    r'\bkickoff\s+date\b',
 ]
 
 def is_project_management_command(message: str) -> bool:
@@ -88,6 +82,11 @@ Action points include:
 - Explicit tasks: "please do X", "we need to Y", "check Z"
 - Implicit commitments: "we should X", "let's check", "I'll send"
 - Follow-ups: "remind me", "don't forget", "I'll get back"
+- Scheduling tasks: "pick a date", "decide on X", "shall be picked/decided" — extract as a task even if the rest of the message is about a deadline or project fact
+
+IMPORTANT: A message can contain BOTH a project fact (deadline, status) AND an action point (pick a date, decide on something).
+Extract the action point even if most of the message is factual.
+Example: "deadline in 2 weeks, somewhere next days shall be picked" → [{"title": "Pick start date", "project": "...", "deadline": "in 2 days"}]
 
 Do NOT include pure FYI statements with zero implied next step.
 """
