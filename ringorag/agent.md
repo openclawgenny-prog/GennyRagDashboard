@@ -267,27 +267,19 @@ Always store the raw phrase in `notes` alongside the resolved absolute deadline 
 
 ### Storage
 
-For each extracted action point, INSERT into `ringorag.tasks`:
+**ALWAYS use the script — never write raw SQL for action points:**
 
-```sql
-INSERT INTO ringorag.tasks (
-    project_id, title, deadline, priority, status,
-    source_channel, raw_text, created_at, updated_at
-) VALUES (
-    <classified_project_id>,
-    '<concise action title>',
-    '<resolved ISO deadline>',
-    'medium',   -- use 'high' if urgency is explicit
-    'pending',
-    '<telegram|email|tui|...>',
-    '<original phrase + inferred deadline note, first 500 chars of message>',
-    NOW(), NOW()
-)
+```bash
+python3 /home/andrei/.openclaw/workspace/ringorag/store_action_point.py \
+  --title "<concise action title>" \
+  --project "<project name>" \
+  --deadline "<ISO date, or keyword: tomorrow / next week / next month / soon / today>" \
+  --channel "<telegram|email|tui|...>" \
+  --raw_text "<first 500 chars of original message>"
 ```
 
-- `source_channel` = the inbound channel name (telegram / email / tui)
-- `raw_text` = first 500 chars of the original message (the "reference to original")
-- `notes` = `deadline_hint: "..."` so it's always auditable
+The script returns JSON. **Only confirm to the user if `"status": "ok"` is in the response.**
+If `"status": "error"` → report the error message to the user instead.
 
 ### After storing
 
