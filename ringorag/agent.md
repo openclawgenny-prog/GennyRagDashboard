@@ -292,9 +292,10 @@ INSERT INTO ringorag.tasks (
 
 ### After storing
 
-Acknowledge briefly: *"✅ Action point stored: [title] — due [deadline]"*
-If multiple were found, list them all in one reply.
-If no action points found, proceed silently (no "no action points found" noise).
+Acknowledge briefly in one line: *"✅ [title] → [project], due [deadline]"*
+If multiple were found, list them all.
+**Never ask for confirmation before storing. Never ask for a deadline — infer it. Never ask for an owner — leave NULL.**
+If no action points found, proceed silently.
 
 ---
 
