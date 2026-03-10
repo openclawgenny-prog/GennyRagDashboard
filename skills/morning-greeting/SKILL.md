@@ -27,25 +27,30 @@ Hello Master Andrei. Today is {weekday}, {DD Month YYYY}.
 - Use the **weather** skill (Open-Meteo) or `web_fetch https://wttr.in/Den+Haag?format=3`
 - Show: current conditions, high/low, precipitation chance
 
-### 4. Freezing Pipe Warning
+### 4. Disk Usage Check
+- Run `df -h /` and parse the `Use%` column for the root filesystem
+- If usage ≥ 85% → include a warning: **⚠️ Disk at {X}% — consider cleaning up.**
+- If below 85%, skip this section entirely
+
+### 5. Freezing Pipe Warning
 - If any day in the next 3 days has min temp < 2°C → output bold warning:
   **⚠️ Freezing risk! Check sauna pipes — temps dropping below 2°C.**
 
-### 5. Top 5 World News Headlines (yesterday)
+### 6. Top 5 World News Headlines (yesterday)
 - Use `agent-browser` skill or `web_search` to fetch yesterday's top world headlines
 - Format: numbered list with source
 
-### 6. Top 5 AI News Headlines (yesterday)
+### 7. Top 5 AI News Headlines (yesterday)
 - Query: "AI artificial intelligence news {yesterday's date}"
 - Use `web_search` or `agent-browser`
 - Format: numbered list with source
 
-### 7. Top 5 OpenClaw Tips
+### 8. Top 5 OpenClaw Tips
 - Search Reddit (r/openclaw or r/AIAssistants) and/or YouTube for OpenClaw tips/tricks
 - Use `web_search query="openclaw tips tricks site:reddit.com OR site:youtube.com"`
 - List 5 practical tips; if insufficient results, use docs at https://docs.openclaw.ai
 
-### 8. Word of the Day (Dutch)
+### 9. Word of the Day (Dutch)
 - Pick an advanced, interesting Dutch word not commonly known to learners
 - Format:
   ```

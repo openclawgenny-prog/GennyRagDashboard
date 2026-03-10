@@ -11,7 +11,7 @@
 Projects are **owned by the RAG Dashboard** (`public.rag_projects`). Create/edit/delete projects via the Dashboard UI — Ringorag reads them from there and never manages project CRUD itself.
 
 Ringorag extends `public.rag_projects` with one extra column:
-- `description_embedding vector(384)` — auto-maintained by Ringorag after every ingest; used for cosine similarity classification of incoming data
+- `description_embedding vector(768)` — auto-maintained by Ringorag after every ingest; used for cosine similarity classification of incoming data
 
 The Haystack `AiPilots` group is shared. All Ringorag documents are pushed there tagged with `meta.rag_tag = project.name`.
 
@@ -29,7 +29,7 @@ The Haystack `AiPilots` group is shared. All Ringorag documents are pushed there
 - **Connection:** `psycopg2.connect(host='127.0.0.1', user='andrei', dbname='vectordb', password='PostgressGreenCat1!')`
 - **Schema location:** `schema.sql` (in this repo)
 - **Tables:** projects, tasks, events, embeddings_log
-- **Vector column:** tasks.content_embedding (384-dim via pgvector)
+- **Vector column:** tasks.content_embedding (768-dim via pgvector)
 - **Project descriptions:** Auto-synthesized from ingested Haystack documents
 
 ### Haystack RAG
@@ -42,11 +42,11 @@ The Haystack `AiPilots` group is shared. All Ringorag documents are pushed there
 
 ### Ollama Embeddings
 - **Endpoint:** `http://172.17.0.2:11434`
-- **Model:** `all-minilm:latest`
+- **Model:** `nomic-embed-text:latest`
 - **Embed API:** POST `/api/embeddings`
-- **Request payload:** `{"model":"all-minilm:latest","prompt":"<text>"}`
+- **Request payload:** `{"model":"nomic-embed-text:latest","prompt":"<text>"}`
 - **Response:** `{"embedding": [0.123, ...], ...}`
-- **Dimension:** 384
+- **Dimension:** 768
 
 ### Portainer (for monitoring)
 - **URL:** `http://127.0.0.1:9000`
@@ -103,7 +103,7 @@ The Haystack `AiPilots` group is shared. All Ringorag documents are pushed there
 - `id` (SERIAL PRIMARY KEY)
 - `name` (VARCHAR, UNIQUE) — e.g., "docker-pipeline"
 - `description` (TEXT) — auto-synthesized from Haystack docs + extended by user explanations on reclassification
-- `description_embedding` (vector(384)) — for similarity-based classification
+- `description_embedding` (vector(768)) — for similarity-based classification
 - `rag_group` (VARCHAR, DEFAULT 'AiPilots') — Haystack document group
 - `rag_tag` (VARCHAR) — project name as Haystack metadata tag
 - `tags` (TEXT[]) — e.g., {ai, infrastructure}
@@ -120,7 +120,7 @@ The Haystack `AiPilots` group is shared. All Ringorag documents are pushed there
 - `phone` (VARCHAR)
 - `organization` (VARCHAR)
 - `notes` (TEXT) — freeform extra context
-- `name_embedding` (vector(384)) — embedding of name+role+notes for fuzzy person matching in incoming text
+- `name_embedding` (vector(768)) — embedding of name+role+notes for fuzzy person matching in incoming text
 - `created_at`, `updated_at` (TIMESTAMP)
 
 **stakeholder_projects** (in `ringorag.stakeholder_projects`)
@@ -152,7 +152,7 @@ The Haystack `AiPilots` group is shared. All Ringorag documents are pushed there
 - `source_channel` (VARCHAR, e.g., slack, email, manual)
 - `raw_text` (TEXT)
 - `haystack_doc_id` (VARCHAR, nullable) — ID of the Haystack document this task was extracted from
-- `content_embedding` (vector(384), nullable)
+- `content_embedding` (vector(768), nullable)
 - `created_at` (TIMESTAMP)
 
 **events**

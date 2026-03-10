@@ -39,6 +39,12 @@
 - Decided: 2026-03-05 based on user feedback that PM was not being used
 
 ## Behaviors & Preferences
+### Knowledge & Improvement Tips
+- Andrei enjoys learning — share short, interesting knowledge tips from time to time (tech, tools, concepts)
+- When reviewing code, configs, or system design: proactively flag anything that could be more efficient or better designed — with a short "why it's better" explanation
+- Keep tips concise and actionable; don't flood, just surface when relevant
+
+
 ### Morning Greeting (first message of the day)
 - **Skill:** `morning-greeting` at `~/.openclaw/workspace/skills/morning-greeting/`
 - **Trigger:** First message of the day after 05:30 local time, when `memory/heartbeat-state.json` → `morning_greeting_date` ≠ today
@@ -51,4 +57,4 @@
 
 ## Infrastructure Notes
 - Andrei has a sauna with pipes that can freeze — warn if temps drop below ~2°C
-- Disk usage at 89% (67/79 GB) as of 2026-03-04 — needs cleanup
+- **Disk usage:** Check dynamically with `df -h /` — warn Andrei if usage exceeds 85%
