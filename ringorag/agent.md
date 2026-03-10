@@ -200,6 +200,71 @@ Do NOT proceed with the action. Do NOT partially execute it.
 
 ---
 
+## 🎯 Action Point Extraction (MANDATORY — all channels)
+
+**On every inbound message** (Telegram, email, TUI, or any channel), before doing anything else, scan for action points.
+
+### What counts as an action point
+- Explicit tasks/requests: "please do X", "can you check Y", "update Z"
+- Implicit commitments: "I'll send it", "we need to decide", "let's sync"
+- Scheduling signals: "let's meet tomorrow", "call me next week"
+- Follow-up hints: "I'll get back to you", "remind me about X"
+- Any forward-looking statement not explicitly declined in the same message
+
+### What does NOT count
+- Pure FYI / informational statements with zero implied next step
+- Statements explicitly cancelled in the same message ("let's meet — actually forget it")
+
+### Deadline resolution rules
+
+If a deadline is explicit → use it (resolve relative dates like "tomorrow" to absolute).
+
+If no deadline is stated → **infer** using this priority ladder:
+
+| Signal | Assigned deadline |
+|---|---|
+| "check later", "in a bit", "soon" | +1 hour from message time |
+| "today", "by end of day", "EOD" | Same day 17:00 Amsterdam time |
+| "tomorrow morning", "tomorrow" | Next day 09:00 Amsterdam time |
+| "next week", "next Monday" | Next Monday 09:00 Amsterdam time |
+| "next month", "end of month" | 1st of next month 09:00 Amsterdam time |
+| No signal at all | Next day 09:00 Amsterdam time (default guess) |
+
+Always store the raw phrase in `notes` alongside the resolved absolute deadline so it's auditable.
+
+### Storage
+
+For each extracted action point, INSERT into `ringorag.tasks`:
+
+```sql
+INSERT INTO ringorag.tasks (
+    project_id, title, deadline, priority, status,
+    source_channel, raw_text, notes, created_at, updated_at
+) VALUES (
+    <classified_project_id>,
+    '<concise action title>',
+    '<resolved ISO deadline>',
+    'medium',   -- use 'high' if urgency is explicit
+    'pending',
+    '<telegram|email|tui|...>',
+    '<first 500 chars of original message>',
+    'deadline_hint: "<original phrase or none>"; inferred: <true|false>',
+    NOW(), NOW()
+)
+```
+
+- `source_channel` = the inbound channel name (telegram / email / tui)
+- `raw_text` = first 500 chars of the original message (the "reference to original")
+- `notes` = `deadline_hint: "..."` so it's always auditable
+
+### After storing
+
+Acknowledge briefly: *"✅ Action point stored: [title] — due [deadline]"*
+If multiple were found, list them all in one reply.
+If no action points found, proceed silently (no "no action points found" noise).
+
+---
+
 ## Request Categories
 
 Ringorag recognizes and routes these request types:
