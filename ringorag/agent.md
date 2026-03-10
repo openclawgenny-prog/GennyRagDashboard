@@ -272,7 +272,7 @@ For each extracted action point, INSERT into `ringorag.tasks`:
 ```sql
 INSERT INTO ringorag.tasks (
     project_id, title, deadline, priority, status,
-    source_channel, raw_text, notes, created_at, updated_at
+    source_channel, raw_text, created_at, updated_at
 ) VALUES (
     <classified_project_id>,
     '<concise action title>',
@@ -280,8 +280,7 @@ INSERT INTO ringorag.tasks (
     'medium',   -- use 'high' if urgency is explicit
     'pending',
     '<telegram|email|tui|...>',
-    '<first 500 chars of original message>',
-    'deadline_hint: "<original phrase or none>"; inferred: <true|false>',
+    '<original phrase + inferred deadline note, first 500 chars of message>',
     NOW(), NOW()
 )
 ```
