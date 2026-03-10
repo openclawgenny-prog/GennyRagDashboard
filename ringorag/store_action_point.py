@@ -34,10 +34,38 @@ def resolve_deadline(deadline_str: str) -> datetime:
         return (now + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0).astimezone(pytz.utc)
 
     dl = deadline_str.strip().lower()
+
+    import re as _re
+    _in_pattern = _re.match(r'in\s+(\d+)\s+(day|days|week|weeks|month|months)', dl)
+    if _in_pattern:
+        n = int(_in_pattern.group(1))
+        unit = _in_pattern.group(2)
+        now = datetime.now(AMS)
+        if 'day' in unit:
+            dt = now + timedelta(days=n)
+        elif 'week' in unit:
+            dt = now + timedelta(weeks=n)
+        else:  # months
+            month = now.month + n
+            year = now.year + (month - 1) // 12
+            month = ((month - 1) % 12) + 1
+            dt = now.replace(year=year, month=month)
+        return dt.replace(hour=9, minute=0, second=0, microsecond=0).astimezone(pytz.utc)
+
     now = datetime.now(AMS)
 
-    if dl in ("soon", "later", "check later", "+1h", "in a bit"):
+    if dl in ("soon", "later", "check later", "+1h", "in a bit", "in a day"):
         dt = now + timedelta(hours=1)
+    elif dl in ("in a week",):
+        dt = now + timedelta(weeks=1)
+        dt = dt.replace(hour=9, minute=0, second=0, microsecond=0)
+        return dt.astimezone(pytz.utc)
+    elif dl in ("in a month",):
+        month = now.month + 1
+        year = now.year + (month - 1) // 12
+        month = ((month - 1) % 12) + 1
+        dt = now.replace(year=year, month=month, hour=9, minute=0, second=0, microsecond=0)
+        return dt.astimezone(pytz.utc)
     elif dl in ("today", "eod", "end of day"):
         dt = now.replace(hour=17, minute=0, second=0, microsecond=0)
     elif dl in ("tomorrow", "tomorrow morning"):

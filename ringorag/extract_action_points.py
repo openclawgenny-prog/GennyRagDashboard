@@ -51,6 +51,23 @@ def get_project_names() -> list[str]:
         return []
 
 
+PROJECT_MGMT_PATTERNS = [
+    r'\badd\s+project\b',
+    r'\bcreate\s+project\b',
+    r'\bnew\s+project\b',
+    r'\bremove\s+project\b',
+    r'\bdelete\s+project\b',
+    r'\barchive\s+project\b',
+    r'\bupdate\s+project\b',
+    r'\blist\s+projects?\b',
+    r'\bshow\s+projects?\b',
+]
+
+def is_project_management_command(message: str) -> bool:
+    msg = message.lower()
+    return any(re.search(p, msg) for p in PROJECT_MGMT_PATTERNS)
+
+
 EXTRACT_SYSTEM = """You are an action point extractor. Your ONLY job is to output a JSON array.
 
 Rules:
@@ -128,6 +145,10 @@ def main():
     args = parser.parse_args()
 
     project_names = get_project_names()
+
+    if is_project_management_command(args.message):
+        print(json.dumps({"action_points_found": 0, "stored": [], "failed": [], "summary": ""}))
+        sys.exit(0)
 
     # Extract action points via focused LLM call
     try:
