@@ -19,59 +19,45 @@ import psycopg2.extras
 sys.path.insert(0, '/home/andrei/.openclaw/workspace/ringorag')
 from config import cfg
 from utils import embed_text, haystack_index_doc, sha256_text, cosine_similarity
+from llm import chat as llm_chat
 
 
 # ── Task extraction helpers ────────────────────────────────────────────────────
 
-_DEADLINE_RE = re.compile(
-    r'(?:deadline|due|by)[:\s]+(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})',
-    re.IGNORECASE
+_EXTRACT_TASKS_SYSTEM = (
+    'Output ONLY a JSON array. Each item: {"title": "...", "deadline": "YYYY-MM-DD or null", '
+    '"owner_name": "name or null"}. If no tasks, output []. No markdown, no explanation.'
 )
-_OWNER_RE = re.compile(r'owner:\s*(\S+)', re.IGNORECASE)
-_TODO_RE  = re.compile(r'(?:TODO|action:|blocked)[:\s]+(.+)', re.IGNORECASE)
 
 
-def extract_tasks(text: str) -> list:
-    """Extract tasks, deadlines, owners from raw text."""
-    tasks = []
+def extract_tasks(text: str, project_name: str = None) -> list:
+    """Extract tasks, deadlines, owners from raw text using LLM."""
+    project_hint = f" (project: {project_name})" if project_name else ""
+    prompt = f"Extract all tasks and action items from this text{project_hint}:\n\n\"\"\"{text}\"\"\""
 
-    # Extract TODO / action / blocked lines
-    for m in _TODO_RE.finditer(text):
-        title = m.group(1).strip()[:255]
-        tasks.append({"title": title, "deadline": None, "owner_name": None})
-
-    # If no keyword matches, treat whole text as one task
-    if not tasks:
+    try:
+        raw = llm_chat(
+            prompt,
+            system=_EXTRACT_TASKS_SYSTEM,
+            model="github-copilot/gpt-5-mini",
+            max_tokens=400,
+            temperature=0,
+        )
+        # Strip markdown fences if present
+        clean = raw.strip()
+        clean = re.sub(r'^```[a-z]*\n?', '', clean)
+        clean = re.sub(r'\n?```$', '', clean)
+        clean = clean.strip()
+        parsed = json.loads(clean)
+        if isinstance(parsed, list) and len(parsed) > 0:
+            return parsed
+        # LLM returned [] — treat whole text as a task
         first_line = text.strip().split('\n')[0][:255]
-        tasks.append({"title": first_line, "deadline": None, "owner_name": None})
-
-    # Attach deadline to all tasks in this text (simple: first deadline found)
-    deadline = None
-    dm = _DEADLINE_RE.search(text)
-    if dm:
-        raw_date = dm.group(1)
-        # Normalize to YYYY-MM-DD if possible
-        for fmt in ('%Y-%m-%d', '%d/%m/%Y', '%m/%d/%Y', '%d-%m-%Y'):
-            try:
-                from datetime import datetime
-                deadline = datetime.strptime(raw_date, fmt).strftime('%Y-%m-%d')
-                break
-            except ValueError:
-                continue
-        if deadline is None:
-            deadline = raw_date  # store raw; Postgres will validate
-
-    # Attach owner
-    owner_name = None
-    om = _OWNER_RE.search(text)
-    if om:
-        owner_name = om.group(1).strip()
-
-    for t in tasks:
-        t["deadline"] = deadline
-        t["owner_name"] = owner_name
-
-    return tasks
+        return [{"title": first_line, "deadline": None, "owner_name": None}]
+    except Exception:
+        # On any failure, fall back to first line
+        first_line = text.strip().split('\n')[0][:255]
+        return [{"title": first_line, "deadline": None, "owner_name": None}]
 
 
 # ── Project classification ─────────────────────────────────────────────────────
@@ -213,7 +199,7 @@ def ingest(raw_text: str, project_name: str = None) -> dict:
             )
 
         # Extract tasks
-        tasks = extract_tasks(raw_text)
+        tasks = extract_tasks(raw_text, project_name=project_name)
 
         if assigned_project:
             project_id = assigned_project["id"]
