@@ -10,13 +10,14 @@ Usage:
         --channel telegram \
         --raw_text "we shall check how knowledge base is functioning"
 
-Returns JSON: {"id": 5, "status": "ok", "title": "...", "project": "...", "deadline": "..."}
+Returns JSON: {"id": 5, "status": "ok", "title": "...", "project": "...", "deadline": "...", "haystack_doc_id": "..."}
 On error:     {"status": "error", "message": "..."}
 """
 
 import sys
 import json
 import argparse
+import requests
 from datetime import datetime, timedelta
 import pytz
 
@@ -28,15 +29,11 @@ AMS = pytz.timezone("Europe/Amsterdam")
 
 
 def resolve_deadline(deadline_str: str) -> datetime:
-    """Parse deadline string into UTC datetime. Accepts ISO strings or keywords."""
     if not deadline_str:
-        # Default: next day 09:00 Amsterdam
         now = datetime.now(AMS)
-        tomorrow = (now + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
-        return tomorrow.astimezone(pytz.utc)
+        return (now + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0).astimezone(pytz.utc)
 
     dl = deadline_str.strip().lower()
-
     now = datetime.now(AMS)
 
     if dl in ("soon", "later", "check later", "+1h", "in a bit"):
@@ -46,7 +43,7 @@ def resolve_deadline(deadline_str: str) -> datetime:
     elif dl in ("tomorrow", "tomorrow morning"):
         dt = (now + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
     elif dl in ("next week", "next monday"):
-        days_ahead = (7 - now.weekday()) % 7 or 7  # days until next Monday
+        days_ahead = (7 - now.weekday()) % 7 or 7
         dt = (now + timedelta(days=days_ahead)).replace(hour=9, minute=0, second=0, microsecond=0)
     elif dl in ("next month", "end of month"):
         if now.month == 12:
@@ -54,78 +51,98 @@ def resolve_deadline(deadline_str: str) -> datetime:
         else:
             dt = now.replace(month=now.month + 1, day=1, hour=9, minute=0, second=0, microsecond=0)
     else:
-        # Try ISO parse
         for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%Y-%m-%d"):
             try:
-                dt = datetime.strptime(deadline_str.strip(), fmt)
-                dt = AMS.localize(dt)
+                dt = AMS.localize(datetime.strptime(deadline_str.strip(), fmt))
                 return dt.astimezone(pytz.utc)
             except ValueError:
                 continue
-        # Fallback: next day 09:00
         dt = (now + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
 
     return dt.astimezone(pytz.utc)
 
 
-def find_project_id(conn, project_name: str) -> tuple:
-    """Find project_id by name (exact or case-insensitive). Returns (id, name) or (None, None)."""
+def find_project(conn, project_name: str) -> tuple:
     with conn.cursor() as cur:
-        cur.execute(
-            "SELECT id, name FROM public.rag_projects WHERE LOWER(name) = LOWER(%s) LIMIT 1",
-            (project_name,)
-        )
+        cur.execute("SELECT id, name FROM public.rag_projects WHERE LOWER(name) = LOWER(%s) LIMIT 1", (project_name,))
         row = cur.fetchone()
         if row:
-            return row[0], row[1]
-        # Fuzzy: LIKE
-        cur.execute(
-            "SELECT id, name FROM public.rag_projects WHERE LOWER(name) LIKE LOWER(%s) LIMIT 1",
-            (f"%{project_name}%",)
-        )
+            return row
+        cur.execute("SELECT id, name FROM public.rag_projects WHERE LOWER(name) LIKE LOWER(%s) LIMIT 1", (f"%{project_name}%",))
         row = cur.fetchone()
-        return (row[0], row[1]) if row else (None, None)
+        return row if row else (None, None)
+
+
+def index_to_haystack(raw_text: str, title: str, project_id: int, project_name: str,
+                       channel: str, deadline_hint: str) -> str:
+    """Index source message to Haystack. Returns doc_id string or 'haystack_unavailable'."""
+    try:
+        resp = requests.post(
+            cfg.haystack_index,
+            headers={**cfg.haystack_headers, "Content-Type": "application/json"},
+            json={"documents": [{
+                "content": raw_text or title,
+                "meta": {
+                    "project_id": project_id,
+                    "rag_tag": project_name,
+                    "rag_group": cfg.rag_group,
+                    "source": f"action-point:{channel}",
+                    "action_title": title,
+                    "deadline_hint": deadline_hint or "none",
+                    "channel": channel,
+                }
+            }]},
+            timeout=30
+        )
+        if resp.status_code in (200, 201):
+            data = resp.json()
+            return data.get("doc_id") or data.get("id") or "indexed"
+        return "haystack_unavailable"
+    except Exception:
+        return "haystack_unavailable"
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Store an action point into ringorag.tasks")
-    parser.add_argument("--title", required=True, help="Action point title")
-    parser.add_argument("--project", required=True, help="Project name")
-    parser.add_argument("--deadline", default="", help="Deadline (ISO or keyword: tomorrow, next week, etc.)")
-    parser.add_argument("--channel", default="unknown", help="Source channel (telegram/email/tui/...)")
-    parser.add_argument("--raw_text", default="", help="Original message text (first 500 chars)")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--title", required=True)
+    parser.add_argument("--project", required=True)
+    parser.add_argument("--deadline", default="")
+    parser.add_argument("--channel", default="unknown")
+    parser.add_argument("--raw_text", default="")
     parser.add_argument("--priority", default="medium", choices=["low", "medium", "high"])
-
     args = parser.parse_args()
 
-    result = {}
-
+    conn = None
     try:
         conn = psycopg2.connect(**cfg.pg_connect)
 
-        # Resolve project
-        project_id, project_name = find_project_id(conn, args.project)
+        project_id, project_name = find_project(conn, args.project)
         if not project_id:
             print(json.dumps({"status": "error", "message": f"Project not found: {args.project}"}))
             sys.exit(1)
 
-        # Resolve deadline
         deadline_utc = resolve_deadline(args.deadline)
         deadline_ams = deadline_utc.astimezone(AMS)
-
-        # Insert
         raw_text = (args.raw_text or "")[:500]
-        if args.deadline:
-            raw_text_stored = f"[deadline_hint: {args.deadline}] {raw_text}"
-        else:
-            raw_text_stored = f"[deadline_hint: none — inferred next day 09:00] {raw_text}"
+
+        # Index to Haystack → doc_id is the traceback reference to original message
+        haystack_doc_id = index_to_haystack(
+            raw_text=raw_text,
+            title=args.title,
+            project_id=project_id,
+            project_name=project_name,
+            channel=args.channel,
+            deadline_hint=args.deadline,
+        )
+
+        raw_text_stored = f"[deadline_hint: {args.deadline or 'none—inferred'}] {raw_text}"
 
         with conn.cursor() as cur:
             cur.execute("""
                 INSERT INTO ringorag.tasks
-                    (project_id, title, deadline, priority, status, source_channel, raw_text, created_at, updated_at)
-                VALUES
-                    (%s, %s, %s, %s, 'pending', %s, %s, NOW(), NOW())
+                    (project_id, title, deadline, priority, status,
+                     source_channel, raw_text, haystack_doc_id, created_at, updated_at)
+                VALUES (%s, %s, %s, %s, 'pending', %s, %s, %s, NOW(), NOW())
                 RETURNING id
             """, (
                 project_id,
@@ -134,28 +151,26 @@ def main():
                 args.priority,
                 args.channel,
                 raw_text_stored[:500],
+                haystack_doc_id,
             ))
             task_id = cur.fetchone()[0]
             conn.commit()
 
-        result = {
+        print(json.dumps({
             "status": "ok",
             "id": task_id,
             "title": args.title.strip(),
             "project": project_name,
             "deadline": deadline_ams.strftime("%Y-%m-%d %H:%M %Z"),
-        }
+            "haystack_doc_id": haystack_doc_id,
+        }))
 
     except Exception as e:
-        result = {"status": "error", "message": str(e)}
+        print(json.dumps({"status": "error", "message": str(e)}))
         sys.exit(1)
     finally:
-        try:
+        if conn:
             conn.close()
-        except Exception:
-            pass
-
-    print(json.dumps(result))
 
 
 if __name__ == "__main__":
