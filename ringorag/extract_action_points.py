@@ -61,6 +61,12 @@ PROJECT_MGMT_PATTERNS = [
     r'\bupdate\s+project\b',
     r'\blist\s+projects?\b',
     r'\bshow\s+projects?\b',
+    r'\bdeadline\s+for\b',
+    r'\bset\s+deadline\b',
+    r'\bproject\s+deadline\b',
+    r'\bpick\s+(a\s+)?date\b',
+    r'\bstart\s+date\b',
+    r'\bkickoff\s+date\b',
 ]
 
 def is_project_management_command(message: str) -> bool:
@@ -75,7 +81,7 @@ Rules:
 - Each item: {"title": "...", "project": "...", "deadline": "..."}
 - "title": concise imperative action (e.g. "Check knowledge base functionality")
 - "project": best matching project name from the list provided, or empty string if unclear
-- "deadline": one of: "tomorrow", "today", "next week", "next month", "+1h", or ISO "YYYY-MM-DD HH:MM". If not mentioned, use "tomorrow".
+- "deadline": copy the EXACT phrase from the message (e.g. "in 2 weeks", "tomorrow", "next Monday", "end of day"). Do NOT resolve to a date. If no deadline mentioned, use "tomorrow".
 - If NO action points exist, output exactly: []
 
 Action points include:
