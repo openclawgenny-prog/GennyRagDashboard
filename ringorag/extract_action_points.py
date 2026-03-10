@@ -83,10 +83,12 @@ Action points include:
 - Implicit commitments: "we should X", "let's check", "I'll send"
 - Follow-ups: "remind me", "don't forget", "I'll get back"
 - Scheduling tasks: "pick a date", "decide on X", "shall be picked/decided" — extract as a task even if the rest of the message is about a deadline or project fact
+- Events / meetings: "meeting planned", "call scheduled", "demo on Thursday" — extract as "Attend meeting with X" or "Join call with X"
 
 IMPORTANT: A message can contain BOTH a project fact (deadline, status) AND an action point (pick a date, decide on something).
 Extract the action point even if most of the message is factual.
 Example: "deadline in 2 weeks, somewhere next days shall be picked" → [{"title": "Pick start date", "project": "...", "deadline": "in 2 days"}]
+Example: "meeting with Unicom planned for coming Thursday" → [{"title": "Attend meeting with Unicom", "project": "Unicom voice agent", "deadline": "coming Thursday"}]
 
 Do NOT include pure FYI statements with zero implied next step.
 """
