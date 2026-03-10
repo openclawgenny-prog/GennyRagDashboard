@@ -16,6 +16,7 @@ On error:
 import sys
 import json
 import argparse
+import subprocess as _sp
 from datetime import datetime
 
 sys.path.insert(0, '/home/andrei/.openclaw/workspace/ringorag')
@@ -31,7 +32,18 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--name", required=True, help="Project name")
     parser.add_argument("--description", default="", help="Project description")
+    parser.add_argument("--sender", default="unknown", help="Sender requesting creation (for permission check)")
     args = parser.parse_args()
+
+    _perm = json.loads(_sp.run(
+        [sys.executable, '/home/andrei/.openclaw/workspace/ringorag/check_permission.py',
+         '--sender', args.sender, '--channel', getattr(args, 'channel', 'unknown'),
+         '--operation', 'create_project'],
+        capture_output=True, text=True
+    ).stdout)
+    if not _perm.get('allowed'):
+        print(json.dumps({"status": "error", "message": _perm.get('message', 'Permission denied')}))
+        sys.exit(1)
 
     name = args.name.strip()
     description = args.description.strip()

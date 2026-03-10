@@ -16,21 +16,14 @@ Returns JSON:
 import sys
 import json
 import argparse
+import subprocess as _sp
 
 sys.path.insert(0, '/home/andrei/.openclaw/workspace/ringorag')
 from config import cfg
 import psycopg2
 
-# ── Authorisation ────────────────────────────────────────────────────────────
-# Only these senders may delete projects. Case-insensitive match.
-ALLOWED_SENDERS = {"mrgreen", "andrei", "mrGreenCat"}
-
 # Projects that can never be deleted
 PROTECTED_PROJECTS = {"tobeclassified"}
-
-
-def check_permission(sender: str) -> bool:
-    return sender.strip().lower() in {s.lower() for s in ALLOWED_SENDERS}
 
 
 def find_project(cur, name: str):
@@ -58,12 +51,15 @@ def main():
     parser.add_argument("--sender", required=True, help="Sender requesting deletion (for permission check)")
     args = parser.parse_args()
 
-    # Permission check
-    if not check_permission(args.sender):
-        print(json.dumps({
-            "status": "error",
-            "message": f"Permission denied: sender '{args.sender}' is not authorised to delete projects. Only workspace admins may delete projects."
-        }))
+    # Permission check via check_permission.py
+    _perm = json.loads(_sp.run(
+        [sys.executable, '/home/andrei/.openclaw/workspace/ringorag/check_permission.py',
+         '--sender', args.sender, '--channel', getattr(args, 'channel', 'unknown'),
+         '--operation', 'delete_project'],
+        capture_output=True, text=True
+    ).stdout)
+    if not _perm.get('allowed'):
+        print(json.dumps({"status": "error", "message": _perm.get('message', 'Permission denied')}))
         sys.exit(1)
 
     conn = psycopg2.connect(**cfg.pg_connect)

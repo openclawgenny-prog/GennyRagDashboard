@@ -11,6 +11,7 @@ Output: JSON with send results.
 import sys
 import json
 import argparse
+import subprocess as _sp
 import requests
 
 sys.path.insert(0, '/home/andrei/.openclaw/workspace/ringorag')
@@ -78,7 +79,18 @@ def send_message(telegram_id: str, message: str) -> dict:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true", help="Print messages without sending")
+    parser.add_argument("--sender", default="unknown", help="Sender requesting standup (for permission check)")
     args = parser.parse_args()
+
+    _perm = json.loads(_sp.run(
+        [sys.executable, '/home/andrei/.openclaw/workspace/ringorag/check_permission.py',
+         '--sender', args.sender, '--channel', getattr(args, 'channel', 'unknown'),
+         '--operation', 'run_standup'],
+        capture_output=True, text=True
+    ).stdout)
+    if not _perm.get('allowed'):
+        print(json.dumps({"status": "error", "message": _perm.get('message', 'Permission denied')}))
+        sys.exit(1)
 
     result = {
         "status": "ok",

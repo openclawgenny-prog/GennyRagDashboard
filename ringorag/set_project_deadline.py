@@ -15,6 +15,7 @@ On error:
 import sys
 import json
 import argparse
+import subprocess as _sp
 import subprocess
 from datetime import datetime, timedelta
 import pytz
@@ -105,7 +106,18 @@ def main():
     parser.add_argument("--project", required=True, help="Project name (exact or partial match)")
     parser.add_argument("--deadline", required=True, help="Deadline phrase (e.g. 'in 2 weeks', 'next Monday')")
     parser.add_argument("--start-hint", default="", help="Optional start date hint for action point")
+    parser.add_argument("--sender", default="unknown", help="Sender requesting deadline change (for permission check)")
     args = parser.parse_args()
+
+    _perm = json.loads(_sp.run(
+        [sys.executable, '/home/andrei/.openclaw/workspace/ringorag/check_permission.py',
+         '--sender', args.sender, '--channel', getattr(args, 'channel', 'unknown'),
+         '--operation', 'set_project_deadline'],
+        capture_output=True, text=True
+    ).stdout)
+    if not _perm.get('allowed'):
+        print(json.dumps({"status": "error", "message": _perm.get('message', 'Permission denied')}))
+        sys.exit(1)
 
     conn = None
     try:

@@ -12,6 +12,7 @@ On error:     {"status": "error", "message": "..."}
 import sys
 import json
 import argparse
+import subprocess as _sp
 
 sys.path.insert(0, '/home/andrei/.openclaw/workspace/ringorag')
 from config import cfg
@@ -21,7 +22,18 @@ import psycopg2
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--id", required=True, type=int, help="Task ID to delete")
+    parser.add_argument("--sender", default="unknown", help="Sender requesting deletion (for permission check)")
     args = parser.parse_args()
+
+    _perm = json.loads(_sp.run(
+        [sys.executable, '/home/andrei/.openclaw/workspace/ringorag/check_permission.py',
+         '--sender', args.sender, '--channel', getattr(args, 'channel', 'unknown'),
+         '--operation', 'delete_task'],
+        capture_output=True, text=True
+    ).stdout)
+    if not _perm.get('allowed'):
+        print(json.dumps({"status": "error", "message": _perm.get('message', 'Permission denied')}))
+        sys.exit(1)
 
     try:
         conn = psycopg2.connect(**cfg.pg_connect)

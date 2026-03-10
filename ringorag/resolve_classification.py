@@ -11,6 +11,7 @@ Output: JSON with resolution result.
 import sys
 import json
 import argparse
+import subprocess as _sp
 import requests
 
 sys.path.insert(0, '/home/andrei/.openclaw/workspace/ringorag')
@@ -92,7 +93,18 @@ def main():
     parser.add_argument("--id", type=int, required=True, help="pending_classification row id")
     parser.add_argument("--project", required=True, help="Project name to assign to")
     parser.add_argument("--user-explanation", default=None, help="Extra context to append to project description")
+    parser.add_argument("--sender", default="unknown", help="Sender requesting resolution (for permission check)")
     args = parser.parse_args()
+
+    _perm = json.loads(_sp.run(
+        [sys.executable, '/home/andrei/.openclaw/workspace/ringorag/check_permission.py',
+         '--sender', args.sender, '--channel', getattr(args, 'channel', 'unknown'),
+         '--operation', 'resolve_classification'],
+        capture_output=True, text=True
+    ).stdout)
+    if not _perm.get('allowed'):
+        print(json.dumps({"status": "error", "message": _perm.get('message', 'Permission denied')}))
+        sys.exit(1)
 
     result = {
         "status": "ok",
