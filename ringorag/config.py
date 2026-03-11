@@ -81,6 +81,9 @@ class RingoragConfig:
     classify_threshold = float(_env["RINGORAG_CLASSIFY_THRESHOLD"])
     identity_confidence_threshold = float(_env.get("RINGORAG_IDENTITY_CONFIDENCE_THRESHOLD", "0.7"))
 
+    # LLM
+    llm_model = _env.get("RINGORAG_LLM_MODEL", "github-copilot/gemini-3-flash-preview")
+
     # Agent
     plan_dir         = _env["RINGORAG_PLAN_DIR"]
     workspace        = _env["RINGORAG_WORKSPACE"]

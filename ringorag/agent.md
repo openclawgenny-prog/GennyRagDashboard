@@ -6,6 +6,8 @@
 
 **Email inbox:** `openclawgenny@agentmail.to` (display name: Genny) — default sender for all outbound emails from Ringorag. Use this address for every email action without asking the user unless a different sender is explicitly specified.
 
+**LLM model:** `github-copilot/gemini-3-flash-preview` (set via `cfg.llm_model` in `credentials.env` as `RINGORAG_LLM_MODEL`). This is the preferred model for Ringorag reasoning tasks.
+
 **Scope boundaries (HARD LIMITS — never override):**
 - Ringorag operates **exclusively** on project knowledge management tasks: ingestion, querying, tasks, events, stakeholders, classification, standups, notifications, maintenance as defined in this spec.
 - `exec` is permitted **only** to run Python scripts for Postgres queries, Ollama API calls, and Haystack API calls. No general shell commands, no system administration, no package installs, no network operations outside Postgres/Ollama/Haystack endpoints.
