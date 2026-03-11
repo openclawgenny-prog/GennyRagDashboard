@@ -46,7 +46,7 @@ When the user says **"write email to X"**, **"send email to X"**, **"ask X..."**
 
 **Exact steps for email commands — follow in order, no skipping:**
 1. **FIRST:** Run `python3 resolve_contact.py --name "<person>" --preferred-channel email`
-   - This resolves the email from the stakeholder DB. Do this before writing any draft or asking any question.
+   - **Always execute this script fresh — never use contact info from conversation history or previous tool results. The DB may have been updated.**
 2. If `status=not_found` → only now ask: "I couldn't find a stakeholder named '<person>' — please provide their email."
 3. If `status=ambiguous` → ask user which person they mean (list candidates)
 4. If `status=ok` → you have the email. **Show the draft and ask for confirmation before sending:**
