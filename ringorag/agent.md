@@ -237,6 +237,8 @@ Do NOT proceed with the action. Do NOT partially execute it.
 
 **Before running extraction:** Check if the message is a direct command to Ringorag (2nd-person imperative: "write email to...", "send...", "look up...", "create task..."). If so, execute the command directly — do NOT pass it through extract_action_points.py, as it is not a future commitment.
 
+> When executing a direct command involving contacting someone ("ask Elo...", "write to Elo...", "tell Elo..."), use `resolve_contact.py --name "Elo"` to determine the contact channel before acting.
+
 **On every inbound message, run this script FIRST:**
 
 ```bash
@@ -474,11 +476,17 @@ Which project does this belong to, and why?
 4. If project specified → insert into `ringorag.stakeholder_projects`
 5. If any channel identifiers are provided (email, telegram, phone, etc.) → insert into `ringorag.stakeholder_identities` with `confidence = 1.0`
 
-**Email lookup (MANDATORY before asking user for email):**
-When any action requires a stakeholder's email address (e.g. sending an email):
-1. Look up the stakeholder by name via `name_embedding` cosine similarity in `ringorag.stakeholders`
-2. Then query `ringorag.stakeholder_identities` WHERE `channel = 'email'` for that stakeholder
-3. **Only ask the user for the email if not found in the DB.** Never ask first.
+**Contact lookup (MANDATORY before asking user for contact info):**
+**Always use `resolve_contact.py` to find a stakeholder's contact details.** Never do ad-hoc SQL lookups for contact info. The script handles fuzzy name matching, channel priority, and ambiguity — call it first.
+
+```
+python3 resolve_contact.py --name "Elo" [--preferred-channel email]
+```
+
+- Returns JSON with `status: ok | not_found | ambiguous`
+- If `ambiguous` → ask the user to clarify which person they mean
+- If `not_found` → ask user for contact info or create the stakeholder
+- **Only ask the user for contact info if the script returns `not_found`.** Never ask first.
 
 **Assign as task owner:**
 - `ringorag.tasks.owner_id` is a FK to `ringorag.stakeholders.id`
