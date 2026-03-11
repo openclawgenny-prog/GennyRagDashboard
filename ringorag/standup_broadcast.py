@@ -15,6 +15,7 @@ import requests
 
 sys.path.insert(0, '/home/andrei/.openclaw/workspace/ringorag')
 from config import cfg
+from standup_journal import journal
 import psycopg2
 import psycopg2.extras
 
@@ -110,6 +111,9 @@ def main():
                 )
                 conn.commit()
             result["status"] = "broadcast"
+            journal("report_broadcast", session_id=args.session_id,
+                    note=f"{len(result['sent_to'])} recipients",
+                    data={r['name']: r['contact'] for r in result['sent_to']})
         else:
             result["status"] = "dry_run" if args.dry_run else "no_recipients"
 

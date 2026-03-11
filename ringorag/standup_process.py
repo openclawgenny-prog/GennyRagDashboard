@@ -15,6 +15,7 @@ import subprocess
 
 sys.path.insert(0, '/home/andrei/.openclaw/workspace/ringorag')
 from config import cfg
+from standup_journal import journal
 import psycopg2
 import psycopg2.extras
 
@@ -79,6 +80,8 @@ def main():
             )
             conn.commit()
         result["status"] = "processed"
+        journal("session_processed", session_id=args.session_id,
+                note=f"{len(result.get('extracted_items', []))} action points extracted")
 
     except Exception as e:
         result["status"] = "error"

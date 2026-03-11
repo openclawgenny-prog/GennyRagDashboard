@@ -27,6 +27,7 @@ import argparse
 
 sys.path.insert(0, '/home/andrei/.openclaw/workspace/ringorag')
 from config import cfg
+from standup_journal import journal
 import psycopg2
 
 
@@ -134,6 +135,7 @@ import argparse
 
 sys.path.insert(0, '/home/andrei/.openclaw/workspace/ringorag')
 from config import cfg
+from standup_journal import journal
 import psycopg2
 
 
@@ -170,6 +172,9 @@ def main():
             """, (args.session_id, args.stakeholder_id, args.text, args.channel))
             reply_id = cur.fetchone()[0]
             conn.commit()
+            journal("reply_received", session_id=session_id,
+                    note=f"stakeholder_id={args.stakeholder_id} channel={args.channel}",
+                    data={"preview": args.text[:120].replace('\n', ' ')})
 
         print(json.dumps({
             "status": "ok",

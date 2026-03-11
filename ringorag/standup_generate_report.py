@@ -15,6 +15,7 @@ import requests
 
 sys.path.insert(0, '/home/andrei/.openclaw/workspace/ringorag')
 from config import cfg
+from standup_journal import journal
 from llm import chat as llm_chat
 import psycopg2
 import psycopg2.extras
@@ -125,6 +126,9 @@ def main():
             sys.exit(1)
 
         save_report(conn, args.session_id, report)
+        journal("report_generated", session_id=args.session_id,
+                note=f"{len(replies)} replies received, {len(report)} chars",
+                data={"status": "review"})
 
         print(json.dumps({
             "status": "ok",

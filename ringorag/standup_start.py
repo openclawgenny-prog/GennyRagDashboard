@@ -19,6 +19,7 @@ from datetime import datetime, timezone, timedelta
 
 sys.path.insert(0, '/home/andrei/.openclaw/workspace/ringorag')
 from config import cfg
+from standup_journal import journal
 import psycopg2
 import psycopg2.extras
 
@@ -267,6 +268,9 @@ def main():
 
         if not args.dry_run and result["sent_to"]:
             mark_sent(conn, session_id)
+            journal("session_started", session_id=session_id,
+                    note=f"{len(result['sent_to'])} briefings sent, {len(result['skipped'])} skipped",
+                    data={r['name']: r['contact'] for r in result['sent_to']})
 
         if not args.dry_run:
             import os
