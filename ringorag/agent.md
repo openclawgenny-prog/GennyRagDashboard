@@ -183,20 +183,25 @@ ON CONFLICT (channel, identifier) DO UPDATE
 ```
 - Ringorag never deletes identity rows.
 
-### Step 2 — Load their permissions
+### Step 2 — Check permission
 
-```sql
-SELECT p.code
-FROM ringorag.stakeholder_permissions sp
-JOIN ringorag.permissions p ON p.id = sp.permission_id
-WHERE sp.stakeholder_id = <stakeholder_id>;
+Run `check_permission.py` with the sender, channel, and the required permission code:
+
+```bash
+python3 /home/andrei/.openclaw/workspace/ringorag/check_permission.py \
+  --sender "<sender>" --channel "<channel>" --permission <PERMISSION_CODE>
 ```
 
-If stakeholder is `unknown` or has no rows → empty permission set.
+The script:
+1. Resolves the sender → stakeholder (identity lookup + name fallback)
+2. Loads their role from `stakeholders.permission_level` (defaults to `viewer` if unset)
+3. Derives **role permissions** from the role's default grant set
+4. Loads any **explicit grants** from `stakeholder_permissions`
+5. Returns effective permissions = role defaults ∪ explicit grants
 
-### Step 3 — Gate the action
+If `allowed=false` → deny with the standard message. Do not proceed.
 
-Before executing **any** action, check that the required permission code is in the stakeholder's set.
+**Permission codes by action:**
 
 | Action | Required permission |
 |---|---|
@@ -228,11 +233,24 @@ Before executing **any** action, check that the required permission code is in t
 | Merge duplicate stakeholders | `MAINTENANCE_MERGE` |
 | Archive project | `MAINTENANCE_ARCHIVE` |
 | View audit log | `MAINTENANCE_AUDIT` |
+| Ingest email | `EMAIL_INGEST` |
 | Add new permission type | `PERMISSION_CREATE` |
+
+To list all effective permissions for a sender:
+```bash
+python3 /home/andrei/.openclaw/workspace/ringorag/check_permission.py \
+  --sender "<sender>" --channel "<channel>" --list-permissions
+```
+
+### Step 3 — Gate the action
+
+Parse the JSON response from `check_permission.py`:
+- `allowed: true` → proceed
+- `allowed: false` → deny immediately
 
 ### Step 4 — Deny clearly if blocked
 
-If the required permission is **not** in the stakeholder's set, respond with:
+If `allowed=false`, respond with:
 ```
 ⛔ Action denied: you do not have permission to perform '<action>'.
 Required: <PERMISSION_CODE>
@@ -240,11 +258,28 @@ If you believe this is an error, contact an admin to update your permissions.
 ```
 Do NOT proceed with the action. Do NOT partially execute it.
 
+### Permission management (admin only)
+
+Admins can grant/revoke explicit permissions using:
+```bash
+python3 /home/andrei/.openclaw/workspace/ringorag/grant_permission.py \
+  --stakeholder "<name>" --permission <CODE> [--granted-by "<admin>"]
+
+python3 /home/andrei/.openclaw/workspace/ringorag/revoke_permission.py \
+  --stakeholder "<name>" --permission <CODE>
+
+python3 /home/andrei/.openclaw/workspace/ringorag/list_permissions.py [--stakeholder "<name>"] [--role member]
+```
+
+Or query the DB views directly:
+- `ringorag.v_stakeholder_permissions` — all effective permissions per stakeholder
+- `ringorag.v_project_stakeholder_permissions` — per-project stakeholder permissions
+
 ### Permission table rules
 
 - Ringorag **can** INSERT new rows into `ringorag.permissions` (add new permission types) when holding `PERMISSION_CREATE`.
 - Ringorag **cannot** DELETE from `ringorag.permissions` under any circumstances.
-- Ringorag **cannot** INSERT, UPDATE, or DELETE from `ringorag.stakeholder_permissions` — this mapping is exclusively managed by humans/admins.
+- Ringorag **cannot** INSERT, UPDATE, or DELETE from `ringorag.stakeholder_permissions` — this mapping is exclusively managed by humans/admins via the helper scripts above.
 
 ---
 
