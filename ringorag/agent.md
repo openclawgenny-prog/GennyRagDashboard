@@ -136,150 +136,40 @@ Use `p.name` as the Haystack metadata tag (`rag_tag`) and `p.id` as `project_id`
 
 ---
 
-## 🔐 Permission Enforcement (MANDATORY)
+## 🔐 Permission Enforcement
 
-**Every request to Ringorag must go through this gate before any action is taken.**
-
-### Step 1 — Identify the requester
-
-Extract the sender's channel and identifier from inbound message metadata:
-
-| Channel | Identifier to extract |
-|---|---|
-| Telegram | username (`@handle`) or numeric chat_id |
-| Email | sender email address |
-| WhatsApp | caller phone number (E.164 format) |
-| Discord | `username#discriminator` or user ID |
-| Slack | user ID or `@handle` |
-| Signal | phone number |
-| WebChat / other | display name or session label |
-
-Look up in `ringorag.stakeholder_identities`:
-```sql
-SELECT si.stakeholder_id, s.name
-FROM ringorag.stakeholder_identities si
-JOIN ringorag.stakeholders s ON s.id = si.stakeholder_id
-WHERE si.channel = '<channel>'
-  AND LOWER(si.identifier) = LOWER('<extracted_identifier>')
-ORDER BY si.confidence DESC
-LIMIT 1;
-```
-
-**If match found:**
-- Update `last_seen_at = NOW()` on that identity row
-- Proceed with their `stakeholder_id`
-
-**If no match found:**
-- Identity = `unknown`, permission set = empty
-- Ringorag MAY attempt a fuzzy fallback: embed the display name → cosine similarity vs `stakeholders.name_embedding` (threshold 0.7); if confident match, use that stakeholder but set `confidence = 0.6` when recording the new identity
-- On any new confirmed identity observation (explicit or fuzzy-matched), INSERT into `stakeholder_identities` so future lookups are instant:
-```sql
-INSERT INTO ringorag.stakeholder_identities
-  (stakeholder_id, channel, identifier, confidence)
-VALUES (%s, %s, %s, %s)
-ON CONFLICT (channel, identifier) DO UPDATE
-  SET last_seen_at = NOW(),
-      confidence   = GREATEST(stakeholder_identities.confidence, EXCLUDED.confidence);
-```
-- Ringorag never deletes identity rows.
-
-### Step 2 — Check permission
-
-Run `check_permission.py` with the sender, channel, and the required permission code:
+Every request is gated by role. Run:
 
 ```bash
 python3 /home/andrei/.openclaw/workspace/ringorag/check_permission.py \
-  --sender "<sender>" --channel "<channel>" --permission <PERMISSION_CODE>
+  --sender "<sender>" --channel "<channel>" --project "<project name>"
 ```
 
-The script:
-1. Resolves the sender → stakeholder (identity lookup + name fallback)
-2. Loads their role from `stakeholders.permission_level` (defaults to `viewer` if unset)
-3. Derives **role permissions** from the role's default grant set
-4. Loads any **explicit grants** from `stakeholder_permissions`
-5. Returns effective permissions = role defaults ∪ explicit grants
+- **admin** → access to everything, all projects, no assignment needed
+- **member** → ingest, tasks, events, query, classify — for assigned projects only
+- **viewer** → query/read only — for assigned projects only
+- **client** → query own project only — for assigned projects only
 
-If `allowed=false` → deny with the standard message. Do not proceed.
+If `allowed=false` → reply: "⛔ Access denied: you are not assigned to project '<project>'."
 
-**Permission codes by action:**
+For cross-project queries (no specific project): check global_role — member+ may query across projects.
 
-| Action | Required permission |
-|---|---|
-| Ingest raw text | `INGEST_TEXT` |
-| Ingest file | `INGEST_FILE` |
-| Create task | `TASK_CREATE` |
-| Update task status only | `TASK_UPDATE_STATUS` |
-| Update any task field | `TASK_UPDATE_ANY` |
-| Assign task owner | `TASK_ASSIGN_OWNER` |
-| Create event | `EVENT_CREATE` |
-| Update/reschedule event | `EVENT_UPDATE` |
-| Add stakeholder | `STAKEHOLDER_CREATE` |
-| Update stakeholder info | `STAKEHOLDER_UPDATE` |
-| Relate stakeholder to project | `STAKEHOLDER_RELATE` |
-| Unrelate stakeholder from project | `STAKEHOLDER_UNRELATE` |
-| Query a project | `QUERY_PROJECT` |
-| Query across all projects | `QUERY_CROSS_PROJECT` |
-| Resolve pending classification | `CLASSIFY_RESOLVE` |
-| Re-classify an item | `CLASSIFY_RECLASSIFY` |
-| Receive morning briefing | `NOTIFY_BRIEFING` |
-| Receive deadline/blocker alerts | `NOTIFY_ALERTS` |
-| Receive standup briefing | `STANDUP_RECEIVE` |
-| Submit standup update | `STANDUP_SUBMIT` |
-| View team standup summary | `STANDUP_VIEW_SUMMARY` |
-| Facilitate live standup | `STANDUP_FACILITATE` |
-| Create project | `PROJECT_CREATE` |
-| Update project description | `PROJECT_UPDATE_DESC` |
-| Re-synthesize project description | `MAINTENANCE_RESYNTHESIZE` |
-| Merge duplicate stakeholders | `MAINTENANCE_MERGE` |
-| Archive project | `MAINTENANCE_ARCHIVE` |
-| View audit log | `MAINTENANCE_AUDIT` |
-| Ingest email | `EMAIL_INGEST` |
-| Add new permission type | `PERMISSION_CREATE` |
+### Role management (admin only)
 
-To list all effective permissions for a sender:
 ```bash
-python3 /home/andrei/.openclaw/workspace/ringorag/check_permission.py \
-  --sender "<sender>" --channel "<channel>" --list-permissions
+python3 /home/andrei/.openclaw/workspace/ringorag/assign_role.py \
+  --stakeholder "<name>" --project "<project>" --role <admin|member|viewer|client>
+
+python3 /home/andrei/.openclaw/workspace/ringorag/unassign_role.py \
+  --stakeholder "<name>" --project "<project>"
+
+python3 /home/andrei/.openclaw/workspace/ringorag/list_roles.py [--stakeholder "<name>"] [--project "<project>"]
 ```
 
-### Step 3 — Gate the action
-
-Parse the JSON response from `check_permission.py`:
-- `allowed: true` → proceed
-- `allowed: false` → deny immediately
-
-### Step 4 — Deny clearly if blocked
-
-If `allowed=false`, respond with:
-```
-⛔ Action denied: you do not have permission to perform '<action>'.
-Required: <PERMISSION_CODE>
-If you believe this is an error, contact an admin to update your permissions.
-```
-Do NOT proceed with the action. Do NOT partially execute it.
-
-### Permission management (admin only)
-
-Admins can grant/revoke explicit permissions using:
-```bash
-python3 /home/andrei/.openclaw/workspace/ringorag/grant_permission.py \
-  --stakeholder "<name>" --permission <CODE> [--granted-by "<admin>"]
-
-python3 /home/andrei/.openclaw/workspace/ringorag/revoke_permission.py \
-  --stakeholder "<name>" --permission <CODE>
-
-python3 /home/andrei/.openclaw/workspace/ringorag/list_permissions.py [--stakeholder "<name>"] [--role member]
-```
-
-Or query the DB views directly:
-- `ringorag.v_stakeholder_permissions` — all effective permissions per stakeholder
-- `ringorag.v_project_stakeholder_permissions` — per-project stakeholder permissions
-
-### Permission table rules
-
-- Ringorag **can** INSERT new rows into `ringorag.permissions` (add new permission types) when holding `PERMISSION_CREATE`.
-- Ringorag **cannot** DELETE from `ringorag.permissions` under any circumstances.
-- Ringorag **cannot** INSERT, UPDATE, or DELETE from `ringorag.stakeholder_permissions` — this mapping is exclusively managed by humans/admins via the helper scripts above.
+DB views:
+- `ringorag.v_stakeholder_projects` — who is assigned to what project and at what role
+- `ringorag.v_project_access` — per-project: who has access and at what role
+- `ringorag.v_stakeholder_roles` — summary: each stakeholder's global role + project count
 
 ---
 

@@ -1,32 +1,20 @@
 #!/usr/bin/env python3
 """
-check_permission.py — Unified permission checker for RingoRAG.
-
-Resolves sender → stakeholder, derives effective permissions from role defaults
-plus explicit grants in stakeholder_permissions, and checks a specific permission code.
+check_permission.py — Role-based permission checker for RingoRAG.
 
 Usage:
-    python3 check_permission.py --sender "MrGreen" --channel telegram --permission TASK_CREATE
-    python3 check_permission.py --sender "MrGreen" --channel telegram --list-permissions
+    python3 check_permission.py --sender "MrGreen" --channel telegram --project "PvF TV service"
+    python3 check_permission.py --sender "MrGreen" --channel telegram --list-projects
 
 Returns JSON:
     {
       "allowed": true,
       "stakeholder_id": 2,
       "stakeholder": "Andrei Khrustaleu",
-      "role": "admin",
-      "permission": "TASK_CREATE",
-      "source": "role"   // "role" | "explicit" | "denied"
-    }
-
-    --list-permissions returns:
-    {
-      "stakeholder_id": 2,
-      "stakeholder": "Andrei Khrustaleu",
-      "role": "admin",
-      "role_permissions": [...],
-      "explicit_permissions": [...],
-      "effective_permissions": [...]
+      "global_role": "admin",
+      "project_role": "admin",
+      "assignment": "implicit",
+      "project": "PvF TV service"
     }
 """
 
@@ -38,65 +26,23 @@ sys.path.insert(0, '/home/andrei/.openclaw/workspace/ringorag')
 from config import cfg
 import psycopg2
 
-# ---------------------------------------------------------------------------
-# Role → default permission codes
-# ---------------------------------------------------------------------------
-VIEWER_PERMS = {
-    "QUERY_PROJECT",
-    "QUERY_CROSS_PROJECT",
-}
 
-MEMBER_PERMS = VIEWER_PERMS | {
-    "INGEST_TEXT",
-    "INGEST_FILE",
-    "TASK_CREATE",
-    "TASK_UPDATE_STATUS",
-    "TASK_UPDATE_ANY",
-    "TASK_ASSIGN_OWNER",
-    "EVENT_CREATE",
-    "EVENT_UPDATE",
-    "STAKEHOLDER_CREATE",
-    "STAKEHOLDER_UPDATE",
-    "STAKEHOLDER_RELATE",
-    "STAKEHOLDER_UNRELATE",
-    "CLASSIFY_RESOLVE",
-    "CLASSIFY_RECLASSIFY",
-    "NOTIFY_BRIEFING",
-    "NOTIFY_ALERTS",
-    "STANDUP_RECEIVE",
-    "STANDUP_SUBMIT",
-    "STANDUP_VIEW_SUMMARY",
-    "EMAIL_INGEST",
-}
-
-ADMIN_PERMS = MEMBER_PERMS | {
-    "STANDUP_FACILITATE",
-    "PROJECT_CREATE",
-    "PROJECT_UPDATE_DESC",
-    "MAINTENANCE_RESYNTHESIZE",
-    "MAINTENANCE_MERGE",
-    "MAINTENANCE_ARCHIVE",
-    "MAINTENANCE_AUDIT",
-    "PERMISSION_CREATE",
-}
-
-ROLE_PERMISSIONS = {
-    "viewer": VIEWER_PERMS,
-    "member": MEMBER_PERMS,
-    "admin":  ADMIN_PERMS,
-}
-
-
-def get_role_permissions(role: str) -> set:
-    """Return the set of permission codes granted by the given role."""
-    return ROLE_PERMISSIONS.get(role, VIEWER_PERMS)
-
-
-def resolve_stakeholder(conn, sender: str, channel: str):
-    """Resolve sender string to (stakeholder_id, name, permission_level) or None."""
+def resolve_stakeholder(conn, sender: str):
+    """Resolve sender string to (stakeholder_id, name, global_role) or None."""
     cur = conn.cursor()
 
-    # 1. Match via stakeholder_identities (identifier or label)
+    # 1. Try exact name match first (most reliable for human-entered names)
+    cur.execute("""
+        SELECT id, name, permission_level
+        FROM ringorag.stakeholders
+        WHERE name ILIKE %s
+        LIMIT 1
+    """, (f"%{sender}%",))
+    row = cur.fetchone()
+    if row:
+        return row
+
+    # 2. Match via stakeholder_identities (identifier or label)
     cur.execute("""
         SELECT s.id, s.name, s.permission_level
         FROM ringorag.stakeholder_identities si
@@ -109,146 +55,158 @@ def resolve_stakeholder(conn, sender: str, channel: str):
     if row:
         return row
 
-    # 2. Match via stakeholders direct fields (name, telegram, notes)
+    # 3. Fallback: telegram/notes fields
     cur.execute("""
         SELECT id, name, permission_level
         FROM ringorag.stakeholders
-        WHERE name ILIKE %s
-           OR telegram ILIKE %s
-           OR notes ILIKE %s
+        WHERE telegram ILIKE %s OR notes ILIKE %s
         LIMIT 1
-    """, (f"%{sender}%", f"%{sender}%", f"%{sender}%"))
+    """, (f"%{sender}%", f"%{sender}%"))
     return cur.fetchone()
 
 
-def load_explicit_permissions(conn, stakeholder_id: int) -> set:
-    """Load explicitly granted permission codes from stakeholder_permissions."""
+def resolve_project(conn, project_name: str):
+    """Resolve project name to (project_id, project_name) or None."""
     cur = conn.cursor()
     cur.execute("""
-        SELECT p.code
-        FROM ringorag.stakeholder_permissions sp
-        JOIN ringorag.permissions p ON p.id = sp.permission_id
+        SELECT id, name FROM public.rag_projects
+        WHERE name ILIKE %s LIMIT 1
+    """, (f"%{project_name}%",))
+    return cur.fetchone()
+
+
+def get_project_assignment(conn, stakeholder_id: int, project_id: int):
+    """Return the relationship/role for this stakeholder+project, or None."""
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT relationship FROM ringorag.stakeholder_projects
+        WHERE stakeholder_id = %s AND project_id = %s
+        LIMIT 1
+    """, (stakeholder_id, project_id))
+    row = cur.fetchone()
+    return row[0] if row else None
+
+
+def list_accessible_projects(conn, stakeholder_id: int, global_role: str):
+    """Return list of {project_id, project_name, project_role, assignment}."""
+    cur = conn.cursor()
+    if global_role == 'admin':
+        cur.execute("SELECT id, name FROM public.rag_projects ORDER BY name")
+        return [
+            {"project_id": r[0], "project_name": r[1],
+             "project_role": "admin", "assignment": "implicit"}
+            for r in cur.fetchall()
+        ]
+    cur.execute("""
+        SELECT rp.id, rp.name, sp.relationship
+        FROM ringorag.stakeholder_projects sp
+        JOIN public.rag_projects rp ON rp.id = sp.project_id
         WHERE sp.stakeholder_id = %s
+        ORDER BY rp.name
     """, (stakeholder_id,))
-    return {row[0] for row in cur.fetchall()}
+    return [
+        {"project_id": r[0], "project_name": r[1],
+         "project_role": r[2], "assignment": "explicit"}
+        for r in cur.fetchall()
+    ]
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Check or list permissions for a sender."
-    )
-    parser.add_argument("--sender", required=True, help="Sender identifier")
-    parser.add_argument("--channel", default="unknown", help="Channel (telegram, email, etc.)")
-    parser.add_argument("--permission", help="Permission code to check (e.g. TASK_CREATE)")
-    parser.add_argument("--list-permissions", action="store_true",
-                        help="List all effective permissions instead of checking one")
+    parser = argparse.ArgumentParser(description="Check role-based access for a sender.")
+    parser.add_argument("--sender", required=True)
+    parser.add_argument("--channel", default="unknown")
+    parser.add_argument("--project", help="Project name to check access for")
+    parser.add_argument("--list-projects", action="store_true",
+                        help="List all projects this sender can access")
     args = parser.parse_args()
 
-    if not args.permission and not args.list_permissions:
-        parser.error("Either --permission or --list-permissions is required.")
+    if not args.project and not args.list_projects:
+        parser.error("Either --project or --list-projects is required.")
 
     try:
         conn = psycopg2.connect(**cfg.pg_connect)
-        row = resolve_stakeholder(conn, args.sender, args.channel)
-
-        if row:
-            stakeholder_id, stakeholder_name, role = row
-            role = role or "viewer"
-            explicit_perms = load_explicit_permissions(conn, stakeholder_id)
-        else:
-            stakeholder_id = None
-            stakeholder_name = None
-            role = "viewer"
-            explicit_perms = set()
-
-        conn.close()
+        row = resolve_stakeholder(conn, args.sender)
     except Exception as e:
+        print(json.dumps({"allowed": False, "message": f"DB error: {e}"}))
+        sys.exit(1)
+
+    if not row:
         print(json.dumps({
             "allowed": False,
             "stakeholder": None,
-            "role": "viewer",
-            "message": f"DB error during permission check: {e}"
+            "global_role": None,
+            "message": f"Sender '{args.sender}' not found."
         }))
         sys.exit(1)
 
-    role_perms = get_role_permissions(role)
-    effective_perms = role_perms | explicit_perms
+    stakeholder_id, stakeholder_name, global_role = row
+    global_role = global_role or "viewer"
 
-    # --list-permissions mode
-    if args.list_permissions:
+    # --list-projects mode
+    if args.list_projects:
+        projects = list_accessible_projects(conn, stakeholder_id, global_role)
+        conn.close()
         print(json.dumps({
             "stakeholder_id": stakeholder_id,
             "stakeholder": stakeholder_name,
-            "role": role,
-            "role_permissions": sorted(role_perms),
-            "explicit_permissions": sorted(explicit_perms),
-            "effective_permissions": sorted(effective_perms),
+            "global_role": global_role,
+            "projects": projects,
         }, indent=2))
         return
 
-    # --permission check mode
-    permission = args.permission.upper()
-
-    # Unknown permission code — load all known codes from DB to validate
-    try:
-        conn2 = psycopg2.connect(**cfg.pg_connect)
-        cur2 = conn2.cursor()
-        cur2.execute("SELECT code FROM ringorag.permissions")
-        known_codes = {r[0] for r in cur2.fetchall()}
-        conn2.close()
-    except Exception:
-        known_codes = set()
-
-    if permission not in known_codes:
+    # --project check mode
+    project_row = resolve_project(conn, args.project)
+    if not project_row:
+        conn.close()
         print(json.dumps({
             "allowed": False,
             "stakeholder_id": stakeholder_id,
             "stakeholder": stakeholder_name,
-            "role": role,
-            "permission": permission,
-            "source": "denied",
-            "message": (
-                f"Unknown permission code '{permission}'. "
-                "Not found in ringorag.permissions table."
-            )
+            "global_role": global_role,
+            "message": f"Project '{args.project}' not found."
         }))
         sys.exit(1)
 
-    if stakeholder_id is None:
-        print(json.dumps({
-            "allowed": False,
-            "stakeholder_id": None,
-            "stakeholder": None,
-            "role": "viewer",
-            "permission": permission,
-            "source": "denied",
-            "message": f"Sender '{args.sender}' not found. Access denied."
-        }))
-        sys.exit(1)
+    project_id, project_name = project_row
 
-    if permission in effective_perms:
-        source = "role" if permission in role_perms else "explicit"
+    if global_role == "admin":
+        conn.close()
         print(json.dumps({
             "allowed": True,
             "stakeholder_id": stakeholder_id,
             "stakeholder": stakeholder_name,
-            "role": role,
-            "permission": permission,
-            "source": source,
-        }))
+            "global_role": global_role,
+            "project_role": "admin",
+            "assignment": "implicit",
+            "project": project_name,
+        }, indent=2))
+        return
+
+    # Non-admin: check explicit assignment
+    project_role = get_project_assignment(conn, stakeholder_id, project_id)
+    conn.close()
+
+    if project_role:
+        print(json.dumps({
+            "allowed": True,
+            "stakeholder_id": stakeholder_id,
+            "stakeholder": stakeholder_name,
+            "global_role": global_role,
+            "project_role": project_role,
+            "assignment": "explicit",
+            "project": project_name,
+        }, indent=2))
     else:
         print(json.dumps({
             "allowed": False,
             "stakeholder_id": stakeholder_id,
             "stakeholder": stakeholder_name,
-            "role": role,
-            "permission": permission,
-            "source": "denied",
-            "message": (
-                f"Permission denied: '{permission}' not in effective permissions for "
-                f"'{stakeholder_name}' (role={role})."
-            )
-        }))
+            "global_role": global_role,
+            "project_role": None,
+            "assignment": None,
+            "project": project_name,
+            "message": f"'{stakeholder_name}' is not assigned to project '{project_name}'.",
+        }, indent=2))
         sys.exit(1)
 
 
