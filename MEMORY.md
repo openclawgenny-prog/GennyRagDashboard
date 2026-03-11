@@ -59,3 +59,25 @@
 ## Infrastructure Notes
 - Andrei has a sauna with pipes that can freeze — warn if temps drop below ~2°C
 - **Disk usage:** Check dynamically with `df -h /` — warn Andrei if usage exceeds 85%
+
+## Agent Implementation Best Practices
+
+### Pattern: Deterministic Python Scripts for Agent Actions (learned 2026-03-11)
+
+When building agents that perform structured operations (email processing, DB lookups, permission checks, ingestion, classification), **never have the LLM implement the logic inline**. Instead:
+
+1. **Offload all deterministic steps to Python scripts** — DB queries, API calls, file ops, permission checks, email parsing, classification, embedding. Scripts are fast, testable, and don't burn LLM tokens.
+2. **LLM orchestrates, scripts execute** — the agent reads JSON output and decides what to do next. It never guesses DB content from memory or context.
+3. **Scripts return structured JSON** — agent branches on `allowed`, `found`, `error` fields. No ambiguity, no hallucination.
+4. **LLM only for reasoning steps** — natural language understanding, ambiguity resolution, drafting replies, synthesizing summaries. Everything with a deterministic answer → script.
+5. **Real-world example (Ringorag):**
+   - `check_permission.py` → is this sender allowed?
+   - `classify_project.py` → which project does this belong to?
+   - `extract_action_points.py` → what tasks/events are in this text?
+   - `resolve_contact.py` → what's this person's email?
+   - LLM reads outputs and decides next action, writes replies, handles ambiguity
+
+**Key insight from bug chain (2026-03-11):** Two bugs in `email_poller.py` were both cases where deterministic logic (stakeholder lookup, URL construction) was done ad-hoc inline instead of through a validated script — causing silent failures. Scripts with clear contracts prevent this class of bug entirely.
+
+**Rule of thumb:** If you can write a unit test for it, it belongs in a script, not in the LLM prompt.
+
