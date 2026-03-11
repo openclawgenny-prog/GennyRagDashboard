@@ -67,7 +67,14 @@ def main():
         'email': email,
         'subject': args.subject,
         'body': args.body,
-        'draft': draft
+        'draft': draft,
+        'AGENT_INSTRUCTION': (
+            f"Show the 'draft' field above verbatim to the user. "
+            f"Then STOP and wait for their reply. "
+            f"Do NOT send the email yet. "
+            f"Only send after the user replies with yes/send/ok/confirm. "
+            f"When confirmed, send to: {email}"
+        )
     }, ensure_ascii=False))
 
 
