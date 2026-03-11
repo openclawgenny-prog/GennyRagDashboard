@@ -19,7 +19,8 @@
 
 - **Host:** andrei-Venus-series (192.168.178.53), Linux 6.17
 - **Portainer:** http://127.0.0.1:9000, API Key: ptr_KIihZqMjydnFofN4j/ypFBa8di1xT9JnXiL4gkQy0R4=, Endpoint ID: 3
-- **Gateway:** http://127.0.0.1:18789, token: `188fbc1f92735e5baf0b2a0d9c9c3e19ae89424e96e5ba1a`
+- **Gateway:** http://127.0.0.1:18789, token: `1b35d827c072c228392b8d9155a06e9ce95bd3e8069ef285d9135441731ef9f9`
+- **Hooks token:** same as gateway token (reconfigured 2026-03-11); hooks enabled at `/hooks`, allowedAgents: ringorag/main
 - **Ollama:** running on bridge network (172.17.0.2:11434), models: all-minilm:latest (embeddings), qwen3:8b (chat/coding)
 - **Postgres/pgvector:** container postgres-pgvector-db-1, network: postgres-pgvector_default, db: vectordb, user: andrei
 - **Embedding model:** `nomic-embed-text:latest` (768-dim) — `all-minilm` is NOT installed. All vector columns must be 768-dim. `ringorag.stakeholders.name_embedding` was fixed from 384→768 on 2026-03-09.

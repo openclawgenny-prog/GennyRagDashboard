@@ -22,14 +22,14 @@ from dotenv import load_dotenv
 
 load_dotenv('/home/andrei/.openclaw/workspace/.env')
 
-INBOX = 'openclawgenny@agentmail.to'
+INBOX = 'ringo@agentmail.to'
 API_KEY = os.environ['AGENTMAIL_API_KEY']
 AGENTMAIL_BASE = 'https://api.agentmail.to/v0'
 STATE_FILE = Path('/tmp/ringorag_inbox_last_seen.txt')
 
 # OpenClaw gateway
 GATEWAY_URL = 'http://127.0.0.1:18789'
-GATEWAY_TOKEN = '188fbc1f92735e5baf0b2a0d9c9c3e19ae89424e96e5ba1a'
+GATEWAY_TOKEN = '1b35d827c072c228392b8d9155a06e9ce95bd3e8069ef285d9135441731ef9f9'
 RINGORAG_SESSION = 'agent:ringorag:telegram:direct:191406357'
 
 
@@ -60,32 +60,47 @@ def set_last_seen(message_id: str):
 def forward_to_ringorag(msg: dict, dry_run: bool = False):
     sender = msg.get('from_', msg.get('from', 'unknown'))
     subject = msg.get('subject', '(no subject)')
-    body = msg.get('text') or msg.get('html') or '(no body)'
-    # Truncate long bodies
+    body = msg.get('text') or ''
+    if not body:
+        # Try fetching full message for HTML body
+        try:
+            msg_id = msg.get('message_id') or msg.get('id')
+            r = requests.get(
+                f'{AGENTMAIL_BASE}/inboxes/{INBOX}/messages/{requests.utils.quote(msg_id, safe="")}',
+                headers=agentmail_headers(), timeout=15
+            )
+            if r.status_code == 200:
+                full = r.json()
+                body = full.get('text') or full.get('html') or '(no body)'
+        except Exception:
+            body = '(no body)'
     if len(body) > 2000:
         body = body[:2000] + '\n...(truncated)'
 
     text = (
-        f"📨 Incoming email to Ringorag inbox:\n"
+        f"📨 Incoming email to ringo@agentmail.to:\n"
         f"From: {sender}\n"
         f"Subject: {subject}\n"
         f"---\n{body}"
     )
 
     if dry_run:
-        print(f"[DRY RUN] Would forward to {RINGORAG_SESSION}:\n{text}\n")
+        print(f"[DRY RUN] Would forward to Ringorag:\n{text}\n")
         return
 
     resp = requests.post(
-        f'{GATEWAY_URL}/api/sessions/{RINGORAG_SESSION}/message',
+        f'{GATEWAY_URL}/hooks/agent',
         headers={
             'Authorization': f'Bearer {GATEWAY_TOKEN}',
             'Content-Type': 'application/json'
         },
-        json={'message': text},
+        json={
+            'message': text,
+            'agentId': 'ringorag',
+        },
         timeout=15
     )
-    if resp.status_code == 200:
+    if resp.status_code in (200, 202):
         print(f"Forwarded: {subject} from {sender}")
     else:
         print(f"Failed to forward ({resp.status_code}): {resp.text}", file=sys.stderr)
