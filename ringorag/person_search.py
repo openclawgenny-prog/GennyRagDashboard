@@ -59,13 +59,18 @@ def main():
             if args.project and args.project not in projects:
                 continue
 
-            # Load contacts/identities
+            # Load contacts from inline fields
             with conn.cursor() as cur:
                 cur.execute("""
-                    SELECT channel, identifier FROM ringorag.stakeholder_identities
-                    WHERE stakeholder_id = %s
+                    SELECT email, telegram, phone FROM ringorag.stakeholders
+                    WHERE id = %s
                 """, (sid,))
-                contacts = [{"channel": r[0], "identifier": r[1]} for r in cur.fetchall()]
+                row = cur.fetchone()
+                contacts = []
+                if row:
+                    if row[0]: contacts.append({"channel": "email", "identifier": row[0]})
+                    if row[1]: contacts.append({"channel": "telegram", "identifier": row[1]})
+                    if row[2]: contacts.append({"channel": "phone", "identifier": row[2]})
 
             results.append({
                 "id": sid,

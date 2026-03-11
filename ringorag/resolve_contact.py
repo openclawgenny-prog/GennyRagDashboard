@@ -128,19 +128,28 @@ def resolve(name: str, preferred_channel: str | None = None) -> dict:
                 ]
                 return {"status": "ambiguous", "candidates": candidates}
 
-        # 4. Found — load identities
+        # 4. Found — load inline contact fields
         with conn.cursor() as cur:
             cur.execute(
-                f"SELECT channel, identifier FROM {schema}.stakeholder_identities "
-                f"WHERE stakeholder_id = %s",
+                f"SELECT email, telegram, phone FROM {schema}.stakeholders WHERE id = %s",
                 (top_id,),
             )
-            identities = cur.fetchall()  # [(channel, identifier), ...]
+            row = cur.fetchone()
+            email, telegram, phone = row if row else (None, None, None)
 
     finally:
         conn.close()
 
-    if not identities:
+    # Build contacts list from inline fields (skip NULLs)
+    contacts = []
+    if email:
+        contacts.append(("email", email))
+    if telegram:
+        contacts.append(("telegram", telegram))
+    if phone:
+        contacts.append(("phone", phone))
+
+    if not contacts:
         return {
             "status": "ok",
             "stakeholder_id": top_id,
@@ -154,10 +163,10 @@ def resolve(name: str, preferred_channel: str | None = None) -> dict:
 
     # 5. Preferred channel requested
     if preferred_channel:
-        matches = [(ch, ident) for ch, ident in identities if ch == preferred_channel]
+        matches = [(ch, ident) for ch, ident in contacts if ch == preferred_channel]
         if matches:
             best_ch, best_ident = matches[0]
-            alts = [{"channel": ch, "identifier": i} for ch, i in matches[1:]]
+            alts = [{"channel": ch, "identifier": i} for ch, i in contacts if ch != preferred_channel]
             return {
                 "status": "ok",
                 "stakeholder_id": top_id,
@@ -165,37 +174,26 @@ def resolve(name: str, preferred_channel: str | None = None) -> dict:
                 "similarity": round(top_sim, 4),
                 "channel": best_ch,
                 "identifier": best_ident,
-                "needs_user_choice": len(matches) > 1,
+                "needs_user_choice": False,
                 "alternatives": alts,
             }
         # Fall back to best available (continue below)
 
     # 6. No preferred channel (or preferred not found) — use priority order
-    # Group by channel
-    by_channel: dict[str, list[str]] = {}
-    for ch, ident in identities:
-        by_channel.setdefault(ch, []).append(ident)
-
-    # Find highest-priority channel that has at least one identity
     chosen_channel = None
+    chosen_ident = None
     for pch in CHANNEL_PRIORITY:
-        if pch in by_channel:
-            chosen_channel = pch
+        for ch, ident in contacts:
+            if ch == pch:
+                chosen_channel = ch
+                chosen_ident = ident
+                break
+        if chosen_channel:
             break
     if chosen_channel is None:
-        # Use whatever first channel exists (non-priority)
-        chosen_channel = next(iter(by_channel))
+        chosen_channel, chosen_ident = contacts[0]
 
-    channel_identifiers = by_channel[chosen_channel]
-    needs_choice = len(channel_identifiers) > 1
-    primary_ident = channel_identifiers[0]
-    alts = [{"channel": chosen_channel, "identifier": i} for i in channel_identifiers[1:]]
-
-    # Add all other channels as alternatives too
-    for ch, idents in by_channel.items():
-        if ch != chosen_channel:
-            for i in idents:
-                alts.append({"channel": ch, "identifier": i})
+    alts = [{"channel": ch, "identifier": i} for ch, i in contacts if ch != chosen_channel]
 
     return {
         "status": "ok",
@@ -203,8 +201,8 @@ def resolve(name: str, preferred_channel: str | None = None) -> dict:
         "name": top_name,
         "similarity": round(top_sim, 4),
         "channel": chosen_channel,
-        "identifier": primary_ident,
-        "needs_user_choice": needs_choice,
+        "identifier": chosen_ident,
+        "needs_user_choice": False,
         "alternatives": alts,
     }
 

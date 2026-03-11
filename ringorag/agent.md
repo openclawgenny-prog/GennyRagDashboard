@@ -411,10 +411,9 @@ Which project does this belong to, and why?
 
 **Add stakeholder:**
 1. Run dedup check first: embed `name` via Ollama → cosine similarity vs existing `stakeholders.name_embedding` (threshold 0.5); if match found, update instead of insert
-2. Insert into `ringorag.stakeholders` with `name`, `job_title`, `organization`, `notes` — **no email/telegram/phone columns** (those don't exist anymore)
+2. Insert into `ringorag.stakeholders` with `name`, `job_title`, `organization`, `notes`, and any provided contact fields: `email`, `telegram`, `phone`
 3. Embed `name` via Ollama → store as `name_embedding`
 4. If project specified → insert into `ringorag.stakeholder_projects`
-5. If any channel identifiers are provided (email, telegram, phone, etc.) → insert into `ringorag.stakeholder_identities` with `confidence = 1.0`
 
 **Contact lookup (MANDATORY before asking user for contact info):**
 **Always use `resolve_contact.py` to find a stakeholder's contact details.** Never do ad-hoc SQL lookups for contact info. The script handles fuzzy name matching, channel priority, and ambiguity — call it first.

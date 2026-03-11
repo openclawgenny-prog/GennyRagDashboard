@@ -43,32 +43,14 @@ def resolve_stakeholder(conn, sender: str):
     if row:
         return row
 
-    # 2. Match via stakeholder_identities
-    cur.execute("""
-        SELECT s.id, s.name, COALESCE(r.name, 'member') AS global_role
-        FROM ringorag.stakeholder_identities si
-        JOIN ringorag.stakeholders s ON s.id = si.stakeholder_id
-        LEFT JOIN ringorag.roles r ON r.id = s.permission_role_id
-        WHERE si.identifier ILIKE %s OR si.label ILIKE %s
-        ORDER BY si.confidence DESC
-        LIMIT 1
-    """, (f"%{sender}%", f"%{sender}%"))
-    row = cur.fetchone()
-    if row:
-        return row
-
-    # 3. Fallback: search via stakeholder_identities
+    # 2. Fallback: match via inline contact fields (telegram, email) or name
     cur.execute("""
         SELECT s.id, s.name, COALESCE(r.name, 'member') AS global_role
         FROM ringorag.stakeholders s
         LEFT JOIN ringorag.roles r ON r.id = s.permission_role_id
-        WHERE EXISTS (
-          SELECT 1 FROM ringorag.stakeholder_identities si
-          WHERE si.stakeholder_id = s.id AND si.identifier ILIKE %s
-        )
-        OR s.name ILIKE %s
+        WHERE s.telegram ILIKE %s OR s.email ILIKE %s OR s.name ILIKE %s
         LIMIT 1
-    """, (f"%{sender}%", f"%{sender}%"))
+    """, (f"%{sender}%", f"%{sender}%", f"%{sender}%"))
     return cur.fetchone()
 
 
