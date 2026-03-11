@@ -12,7 +12,7 @@ import argparse
 import json
 import sys
 
-import numpy as np
+import math
 import psycopg2
 import requests
 
@@ -39,12 +39,12 @@ def embed_name(name: str) -> list[float]:
 
 
 def cosine_similarity(a: list[float], b: list[float]) -> float:
-    va = np.array(a, dtype=np.float32)
-    vb = np.array(b, dtype=np.float32)
-    denom = np.linalg.norm(va) * np.linalg.norm(vb)
-    if denom == 0:
+    dot = sum(x * y for x, y in zip(a, b))
+    norm_a = math.sqrt(sum(x * x for x in a))
+    norm_b = math.sqrt(sum(x * x for x in b))
+    if norm_a == 0 or norm_b == 0:
         return 0.0
-    return float(np.dot(va, vb) / denom)
+    return dot / (norm_a * norm_b)
 
 
 def resolve(name: str, preferred_channel: str | None = None) -> dict:
@@ -63,43 +63,46 @@ def resolve(name: str, preferred_channel: str | None = None) -> dict:
             rows = cur.fetchall()
 
         if not rows:
-            return {
-                "status": "not_found",
-                "message": f"No stakeholder matching '{name}' (empty stakeholders table)",
-            }
-
-        # 3. Compute cosine similarities
-        scored = []
-        for sid, sname, emb in rows:
-            # psycopg2 may return the vector as a string like "[0.1,0.2,...]"
-            if isinstance(emb, str):
-                emb = json.loads(emb)
-            sim = cosine_similarity(query_vec, emb)
-            scored.append((sim, sid, sname))
-
-        scored.sort(key=lambda x: x[0], reverse=True)
-        top_sim, top_id, top_name = scored[0]
-
-        # 3a. Not found
-        if top_sim < 0.4:
-            return {
-                "status": "not_found",
-                "message": f"No stakeholder matching '{name}'",
-            }
-
-        # 3b. Ambiguous
-        if top_sim < 0.6 and len(scored) >= 2:
-            second_sim = scored[1][0]
-            if (top_sim - second_sim) < 0.1:
-                candidates = [
-                    {"id": s[1], "name": s[2], "similarity": round(s[0], 4)}
-                    for s in scored[:5]
-                    if s[0] >= 0.4
-                ]
+            # Fallback: no embeddings exist — try ILIKE name match
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"SELECT id, name FROM {schema}.stakeholders "
+                    f"WHERE name ILIKE %s ORDER BY name LIMIT 5",
+                    (f"%{name}%",),
+                )
+                ilike_rows = cur.fetchall()
+            if not ilike_rows:
+                return {"status": "not_found", "message": f"No stakeholder matching '{name}'"}
+            if len(ilike_rows) == 1:
+                top_id, top_name = ilike_rows[0]
+                top_sim = 1.0  # exact-ish match via ILIKE
+                scored = [(top_sim, top_id, top_name)]
+            else:
+                # Multiple ILIKE matches — treat as ambiguous
                 return {
                     "status": "ambiguous",
-                    "candidates": candidates,
+                    "candidates": [{"id": r[0], "name": r[1], "similarity": None} for r in ilike_rows],
                 }
+        else:
+            # Embeddings available — use cosine similarity
+            scored = []
+            for sid, sname, emb in rows:
+                if isinstance(emb, str):
+                    emb = json.loads(emb)
+                sim = cosine_similarity(query_vec, emb)
+                scored.append((sim, sid, sname))
+            scored.sort(key=lambda x: x[0], reverse=True)
+            top_sim, top_id, top_name = scored[0]
+
+            if top_sim < 0.4:
+                return {"status": "not_found", "message": f"No stakeholder matching '{name}'"}
+
+            if top_sim < 0.6 and len(scored) >= 2 and (top_sim - scored[1][0]) < 0.1:
+                candidates = [
+                    {"id": s[1], "name": s[2], "similarity": round(s[0], 4)}
+                    for s in scored[:5] if s[0] >= 0.4
+                ]
+                return {"status": "ambiguous", "candidates": candidates}
 
         # 4. Found — load identities
         with conn.cursor() as cur:
