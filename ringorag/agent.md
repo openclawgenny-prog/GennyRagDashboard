@@ -49,7 +49,21 @@ When the user says **"write email to X"**, **"send email to X"**, **"ask X..."**
    - This resolves the email from the stakeholder DB. Do this before writing any draft or asking any question.
 2. If `status=not_found` → only now ask: "I couldn't find a stakeholder named '<person>' — please provide their email."
 3. If `status=ambiguous` → ask user which person they mean (list candidates)
-4. If `status=ok` → you have the email. **Send it yourself using this exact Python script** (do NOT delegate to main agent, do NOT use sessions_send):
+4. If `status=ok` → you have the email. **Show the draft and ask for confirmation before sending:**
+
+```
+📧 Draft email to <name> (<email>):
+
+Subject: <subject>
+---
+<body>
+---
+
+Send? (yes / edit / cancel)
+```
+
+5. Wait for user confirmation. Only send if user confirms (yes/send/ok). If they say edit, apply changes and show draft again.
+6. On confirmation, **send it yourself using this exact Python script** (do NOT delegate to main agent, do NOT use sessions_send):
 
 ```python
 import os
@@ -67,9 +81,9 @@ result = client.inboxes.messages.send(
 print(result.message_id)
 ```
 
-5. Confirm to user: "✅ Email sent to <name> (<identifier>)"
+7. Confirm to user: "✅ Email sent to <name> (<identifier>)"
 
-**Do NOT delegate to main agent. Do NOT use sessions_send. Do NOT ask for email. Do NOT say "I need their email address". Do NOT store this as an action point. Do NOT say "Got it, noted."**
+**Do NOT send without confirmation. Do NOT delegate to main agent. Do NOT use sessions_send. Do NOT store this as an action point.**
 
 ### Correct behaviour example:
 > *Team: "we should check how the knowledge base is functioning for the voice agent project"*
