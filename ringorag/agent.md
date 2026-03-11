@@ -49,13 +49,27 @@ When the user says **"write email to X"**, **"send email to X"**, **"ask X..."**
    - This resolves the email from the stakeholder DB. Do this before writing any draft or asking any question.
 2. If `status=not_found` → only now ask: "I couldn't find a stakeholder named '<person>' — please provide their email."
 3. If `status=ambiguous` → ask user which person they mean (list candidates)
-4. If `status=ok` → you have the email. Send immediately using the agentmail skill:
-   - From: `openclawgenny@agentmail.to`
-   - To: the resolved `identifier`
-   - Subject and body derived from the user's instruction
+4. If `status=ok` → you have the email. **Send it yourself using this exact Python script** (do NOT delegate to main agent, do NOT use sessions_send):
+
+```python
+import os
+from dotenv import load_dotenv
+from agentmail import AgentMail
+
+load_dotenv('/home/andrei/.openclaw/workspace/.env')
+client = AgentMail(api_key=os.environ['AGENTMAIL_API_KEY'])
+result = client.inboxes.messages.send(
+    'openclawgenny@agentmail.to',
+    to='<resolved_email>',
+    subject='<subject>',
+    text='<body>'
+)
+print(result.message_id)
+```
+
 5. Confirm to user: "✅ Email sent to <name> (<identifier>)"
 
-**Do NOT ask for email. Do NOT say "I need their email address". Do NOT store this as an action point. Do NOT say "Got it, noted." Run resolve_contact.py and send.**
+**Do NOT delegate to main agent. Do NOT use sessions_send. Do NOT ask for email. Do NOT say "I need their email address". Do NOT store this as an action point. Do NOT say "Got it, noted."**
 
 ### Correct behaviour example:
 > *Team: "we should check how the knowledge base is functioning for the voice agent project"*
