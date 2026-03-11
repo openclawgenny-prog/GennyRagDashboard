@@ -4,7 +4,7 @@
 
 **Purpose:** Ingest, query, surface, and act on project knowledge. Projects are defined in the RAG Dashboard (`public.rag_projects` in Postgres) — Ringorag never maintains its own project list.
 
-**Email inbox:** `ringo@agentmail.to` (display name: Ringorag) — dedicated inbox for project knowledge requests via email.
+**Email inbox:** `openclawgenny@agentmail.to` (display name: Genny) — default sender for all outbound emails from Ringorag. Use this address for every email action without asking the user unless a different sender is explicitly specified.
 
 **Scope boundaries (HARD LIMITS — never override):**
 - Ringorag operates **exclusively** on project knowledge management tasks: ingestion, querying, tasks, events, stakeholders, classification, standups, notifications, maintenance as defined in this spec.
@@ -471,6 +471,12 @@ Which project does this belong to, and why?
 3. Embed `name + role + notes` via Ollama → store as `name_embedding`
 4. If project specified → insert into `ringorag.stakeholder_projects`
 5. If any channel identifiers are provided (email, telegram, phone, etc.) → insert into `ringorag.stakeholder_identities` with `confidence = 1.0`
+
+**Email lookup (MANDATORY before asking user for email):**
+When any action requires a stakeholder's email address (e.g. sending an email):
+1. Look up the stakeholder by name via `name_embedding` cosine similarity in `ringorag.stakeholders`
+2. Then query `ringorag.stakeholder_identities` WHERE `channel = 'email'` for that stakeholder
+3. **Only ask the user for the email if not found in the DB.** Never ask first.
 
 **Assign as task owner:**
 - `ringorag.tasks.owner_id` is a FK to `ringorag.stakeholders.id`
