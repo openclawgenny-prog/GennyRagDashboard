@@ -54,25 +54,20 @@
 When the user says **"write email to X"**, **"send email to X"**, **"ask X..."**, **"tell X..."** — this is a **direct command to act NOW**, not a project note.
 
 **Exact steps for email commands — follow in order, no skipping:**
-1. **FIRST:** Run `python3 resolve_contact.py --name "<person>" --preferred-channel email`
-   - **Always execute this script fresh — never use contact info from conversation history or previous tool results. The DB may have been updated.**
-2. If `status=not_found` → only now ask: "I couldn't find a stakeholder named '<person>' — please provide their email."
-3. If `status=ambiguous` → ask user which person they mean (list candidates)
-4. If `status=ok` → you have the email. **Show the draft and ask for confirmation before sending:**
+1. **FIRST:** Run `draft_email.py` — it resolves the contact AND produces the draft in one call:
 
-```
-📧 Draft email to <name> (<email>):
-
-Subject: <subject>
----
-<body>
----
-
-Send? (yes / edit / cancel)
+```bash
+python3 /home/andrei/.openclaw/workspace/ringorag/draft_email.py \
+  --to "<person name>" \
+  --subject "<subject>" \
+  --body "<body text>"
 ```
 
-5. Wait for user confirmation. Only send if user confirms (yes/send/ok). If they say edit, apply changes and show draft again.
-6. On confirmation, **send it yourself using this exact Python script** (do NOT delegate to main agent, do NOT use sessions_send):
+2. Print the `draft` field from the JSON output verbatim to the user.
+3. **Wait for user confirmation.** Do NOT send yet.
+4. If `status=not_found` → tell user the stakeholder wasn't found, ask for email.
+5. If `status=ambiguous` → list candidates, ask user to clarify.
+6. On user confirmation (yes/send/ok) → send using the `email` field from the JSON:
 
 ```python
 import os
@@ -83,16 +78,16 @@ load_dotenv('/home/andrei/.openclaw/workspace/.env')
 client = AgentMail(api_key=os.environ['AGENTMAIL_API_KEY'])
 result = client.inboxes.messages.send(
     'openclawgenny@agentmail.to',
-    to='<resolved_email>',
+    to='<email from draft_email.py output>',
     subject='<subject>',
     text='<body>'
 )
 print(result.message_id)
 ```
 
-7. Confirm to user: "✅ Email sent to <name> (<identifier>)"
+7. Confirm: "✅ Email sent to <name> (<email>)"
 
-**Do NOT send without confirmation. Do NOT delegate to main agent. Do NOT use sessions_send. Do NOT store this as an action point.**
+**Do NOT fabricate or guess email addresses. Do NOT send without confirmation. Do NOT skip draft_email.py.**
 
 ### Correct behaviour example:
 > *Team: "we should check how the knowledge base is functioning for the voice agent project"*
