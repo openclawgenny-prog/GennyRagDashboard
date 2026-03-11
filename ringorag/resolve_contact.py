@@ -48,43 +48,67 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
 
 
 def resolve(name: str, preferred_channel: str | None = None) -> dict:
-    # 1. Embed the name
-    query_vec = embed_name(name)
-
-    # 2. Load all stakeholders with embeddings
     conn = psycopg2.connect(**cfg.pg_connect)
     try:
         schema = cfg.pg_schema
-        with conn.cursor() as cur:
-            cur.execute(
-                f"SELECT id, name, name_embedding FROM {schema}.stakeholders "
-                f"WHERE name_embedding IS NOT NULL"
-            )
-            rows = cur.fetchall()
 
-        if not rows:
-            # Fallback: no embeddings exist — try ILIKE name match
+        # 1. Fast path: exact or ILIKE match (split on spaces for multi-word names)
+        parts = [p.strip() for p in name.split() if p.strip()]
+        with conn.cursor() as cur:
+            # Match any part of the full name (first name, last name, etc.)
+            conditions = " OR ".join(["name ILIKE %s"] * len(parts))
+            cur.execute(
+                f"SELECT id, name FROM {schema}.stakeholders WHERE {conditions} ORDER BY name",
+                [f"%{p}%" for p in parts],
+            )
+            ilike_rows = cur.fetchall()
+
+        if len(ilike_rows) == 1:
+            top_id, top_name = ilike_rows[0]
+            top_sim = 1.0
+        elif len(ilike_rows) > 1:
+            # Multiple text matches — use embedding to rank among them
+            query_vec = embed_name(name)
+            scored = []
+            with conn.cursor() as cur:
+                ids = [r[0] for r in ilike_rows]
+                cur.execute(
+                    f"SELECT id, name, name_embedding FROM {schema}.stakeholders "
+                    f"WHERE id = ANY(%s) AND name_embedding IS NOT NULL",
+                    (ids,),
+                )
+                emb_rows = cur.fetchall()
+            emb_by_id = {}
+            for sid, sname, emb in emb_rows:
+                if isinstance(emb, str):
+                    emb = json.loads(emb)
+                emb_by_id[sid] = (sname, emb)
+            for rid, rname in ilike_rows:
+                if rid in emb_by_id:
+                    sim = cosine_similarity(query_vec, emb_by_id[rid][1])
+                else:
+                    sim = 0.5  # no embedding — neutral score
+                scored.append((sim, rid, rname))
+            scored.sort(key=lambda x: x[0], reverse=True)
+            top_sim, top_id, top_name = scored[0]
+            # If top two are within 0.05 of each other, flag as ambiguous
+            if len(scored) >= 2 and (scored[0][0] - scored[1][0]) < 0.05:
+                candidates = [
+                    {"id": s[1], "name": s[2], "similarity": round(s[0], 4)}
+                    for s in scored[:5]
+                ]
+                return {"status": "ambiguous", "candidates": candidates}
+        else:
+            # No ILIKE match — fall back to pure embedding search across all stakeholders
+            query_vec = embed_name(name)
             with conn.cursor() as cur:
                 cur.execute(
-                    f"SELECT id, name FROM {schema}.stakeholders "
-                    f"WHERE name ILIKE %s ORDER BY name LIMIT 5",
-                    (f"%{name}%",),
+                    f"SELECT id, name, name_embedding FROM {schema}.stakeholders "
+                    f"WHERE name_embedding IS NOT NULL"
                 )
-                ilike_rows = cur.fetchall()
-            if not ilike_rows:
+                rows = cur.fetchall()
+            if not rows:
                 return {"status": "not_found", "message": f"No stakeholder matching '{name}'"}
-            if len(ilike_rows) == 1:
-                top_id, top_name = ilike_rows[0]
-                top_sim = 1.0  # exact-ish match via ILIKE
-                scored = [(top_sim, top_id, top_name)]
-            else:
-                # Multiple ILIKE matches — treat as ambiguous
-                return {
-                    "status": "ambiguous",
-                    "candidates": [{"id": r[0], "name": r[1], "similarity": None} for r in ilike_rows],
-                }
-        else:
-            # Embeddings available — use cosine similarity
             scored = []
             for sid, sname, emb in rows:
                 if isinstance(emb, str):
@@ -94,13 +118,13 @@ def resolve(name: str, preferred_channel: str | None = None) -> dict:
             scored.sort(key=lambda x: x[0], reverse=True)
             top_sim, top_id, top_name = scored[0]
 
-            if top_sim < 0.4:
+            # Embedding-only matches need a higher confidence bar
+            if top_sim < 0.75:
                 return {"status": "not_found", "message": f"No stakeholder matching '{name}'"}
-
-            if top_sim < 0.6 and len(scored) >= 2 and (top_sim - scored[1][0]) < 0.1:
+            if len(scored) >= 2 and (scored[0][0] - scored[1][0]) < 0.05:
                 candidates = [
                     {"id": s[1], "name": s[2], "similarity": round(s[0], 4)}
-                    for s in scored[:5] if s[0] >= 0.4
+                    for s in scored[:5] if s[0] >= 0.5
                 ]
                 return {"status": "ambiguous", "candidates": candidates}
 

@@ -35,7 +35,7 @@ def main():
                 skipped += 1
                 continue
 
-            text = f"{name} {role}" if role else name
+            text = name  # embed name only; job_title is context, not part of identity
             vec = embed_text(cfg, text)
             if vec is None:
                 print(f"  FAILED (no embedding returned): {name}")
