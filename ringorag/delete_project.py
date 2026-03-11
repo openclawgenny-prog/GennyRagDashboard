@@ -49,6 +49,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--name", required=True, help="Project name to delete")
     parser.add_argument("--sender", required=True, help="Sender requesting deletion (for permission check)")
+    parser.add_argument("--dry-run", action="store_true", help="Count affected rows without making any DB changes")
     args = parser.parse_args()
 
     # Permission check via check_permission.py
@@ -86,6 +87,75 @@ def main():
         if project_id == tbc_id:
             print(json.dumps({"status": "error", "message": "Cannot delete ToBeClassified — it is the fallback project."}))
             sys.exit(1)
+
+        # --- DRY RUN MODE ---
+        if args.dry_run:
+            counts = {}
+
+            cur.execute("SELECT COUNT(*) FROM ringorag.tasks WHERE project_id = %s", (project_id,))
+            counts["tasks"] = cur.fetchone()[0]
+
+            cur.execute("SELECT COUNT(*) FROM ringorag.events WHERE project_id = %s", (project_id,))
+            counts["events"] = cur.fetchone()[0]
+
+            cur.execute("SELECT COUNT(*) FROM public.rag_documents WHERE project_id = %s", (project_id,))
+            counts["rag_documents"] = cur.fetchone()[0]
+
+            cur.execute(
+                """
+                SELECT COUNT(*) FROM ringorag.source_file_projects
+                WHERE project_id = %s
+                  AND source_file_id NOT IN (
+                    SELECT source_file_id FROM ringorag.source_file_projects WHERE project_id = %s
+                  )
+                """,
+                (project_id, tbc_id)
+            )
+            counts["source_file_projects"] = cur.fetchone()[0]
+
+            cur.execute(
+                """
+                SELECT COUNT(*) FROM ringorag.source_file_projects
+                WHERE project_id = %s
+                  AND source_file_id IN (
+                    SELECT source_file_id FROM ringorag.source_file_projects WHERE project_id = %s
+                  )
+                """,
+                (project_id, tbc_id)
+            )
+            counts["source_file_projects_deduped"] = cur.fetchone()[0]
+
+            cur.execute("SELECT COUNT(*) FROM ringorag.stakeholder_projects WHERE project_id = %s", (project_id,))
+            counts["stakeholder_projects_removed"] = cur.fetchone()[0]
+
+            cur.execute(
+                """
+                SELECT COUNT(*) FROM public.haystack_user_projects
+                WHERE project_id = %s
+                  AND user_id NOT IN (
+                    SELECT user_id FROM public.haystack_user_projects WHERE project_id = %s
+                  )
+                """,
+                (project_id, tbc_id)
+            )
+            counts["haystack_user_projects"] = cur.fetchone()[0]
+
+            cur.execute(
+                "SELECT COUNT(*) FROM ringorag.pending_classification WHERE resolved_project_id = %s",
+                (project_id,)
+            )
+            counts["pending_classification_reopened"] = cur.fetchone()[0]
+
+            # No commit — just report
+            print(json.dumps({
+                "status": "dry_run",
+                "project": project_name,
+                "items_to_move": counts,
+                "message": "Dry run complete. Run without --dry-run to confirm deletion."
+            }))
+            return
+
+        # --- END DRY RUN ---
 
         moved = {}
 
@@ -140,7 +210,7 @@ def main():
             "UPDATE ringorag.pending_classification SET resolved_project_id = NULL, status = 'pending' WHERE resolved_project_id = %s",
             (project_id,)
         )
-        moved["pending_classification_rereopened"] = cur.rowcount
+        moved["pending_classification_reopened"] = cur.rowcount
 
         # Delete the project
         cur.execute("DELETE FROM public.rag_projects WHERE id = %s", (project_id,))
