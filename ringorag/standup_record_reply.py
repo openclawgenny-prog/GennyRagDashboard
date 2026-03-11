@@ -174,7 +174,7 @@ def main():
             conn.commit()
             journal("reply_received", session_id=session_id,
                     note=f"stakeholder_id={args.stakeholder_id} channel={args.channel}",
-                    data={"preview": args.text[:120].replace('\n', ' ')})
+                    data={"body": args.text})
 
         print(json.dumps({
             "status": "ok",

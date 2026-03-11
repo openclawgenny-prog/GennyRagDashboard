@@ -80,8 +80,10 @@ def main():
             )
             conn.commit()
         result["status"] = "processed"
-        journal("session_processed", session_id=args.session_id,
-                note=f"{len(result.get('extracted_items', []))} action points extracted")
+        n_items = len(result.get('extracted_items', []))
+        journal("session_closed", session_id=args.session_id,
+                note=f"Standup session complete — {n_items} action points extracted",
+                data={"action_points": n_items, "status": "processed"})
 
     except Exception as e:
         result["status"] = "error"

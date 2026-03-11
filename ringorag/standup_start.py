@@ -261,6 +261,9 @@ def main():
                     "inbox": STANDUP_INBOX, "contact": s["email"],
                     "tasks": len(tasks),
                 })
+                journal("briefing_sent", session_id=session_id,
+                        note=f"To: {s['name']} <{s['email']}>, {len(tasks)} tasks",
+                        data={"body": message})
             except Exception as e:
                 result["errors"].append({
                     "name": s["name"], "channel": "email", "error": str(e),
