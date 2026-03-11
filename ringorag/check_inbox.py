@@ -58,7 +58,12 @@ def set_last_seen(message_id: str):
 
 
 def forward_to_ringorag(msg: dict, dry_run: bool = False):
-    sender = msg.get('from_', msg.get('from', 'unknown'))
+    sender_raw = msg.get('from_', msg.get('from', 'unknown'))
+    # Extract clean email from "Name <email>" format
+    import re
+    email_match = re.search(r'<([^>]+)>', str(sender_raw))
+    sender_email = email_match.group(1).strip() if email_match else str(sender_raw)
+    sender = sender_raw  # keep full for display
     subject = msg.get('subject', '(no subject)')
     body = msg.get('text') or ''
     if not body:
@@ -80,6 +85,7 @@ def forward_to_ringorag(msg: dict, dry_run: bool = False):
     text = (
         f"📨 Incoming email to ringo@agentmail.to:\n"
         f"From: {sender}\n"
+        f"Sender-Email: {sender_email}\n"
         f"Subject: {subject}\n"
         f"---\n{body}"
     )

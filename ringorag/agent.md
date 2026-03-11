@@ -4,7 +4,7 @@
 
 **Purpose:** Ingest, query, surface, and act on project knowledge. Projects are defined in the RAG Dashboard (`public.rag_projects` in Postgres) — Ringorag never maintains its own project list.
 
-**Email inbox:** `openclawgenny@agentmail.to` (display name: Genny) — default sender for all outbound emails from Ringorag. Use this address for every email action without asking the user unless a different sender is explicitly specified.
+**Email inbox:** `ringo@agentmail.to` (display name: Ringorag) — default sender for all outbound emails from Ringorag. Use this address for every email action without asking the user unless a different sender is explicitly specified.
 
 **LLM model:** `github-copilot/gemini-3-flash-preview` (set via `cfg.llm_model` in `credentials.env` as `RINGORAG_LLM_MODEL`). This is the preferred model for Ringorag reasoning tasks.
 
@@ -77,7 +77,7 @@ from agentmail import AgentMail
 load_dotenv('/home/andrei/.openclaw/workspace/.env')
 client = AgentMail(api_key=os.environ['AGENTMAIL_API_KEY'])
 result = client.inboxes.messages.send(
-    'openclawgenny@agentmail.to',
+    'ringo@agentmail.to',
     to='<email from draft_email.py output>',
     subject='<subject>',
     text='<body>'
@@ -181,6 +181,8 @@ Every request is gated by role. Run:
 python3 /home/andrei/.openclaw/workspace/ringorag/check_permission.py \
   --sender "<sender>" --channel "<channel>" --project "<project name>"
 ```
+
+For inbound emails forwarded by `check_inbox.py`, use the `Sender-Email:` field as `--sender` (not the full `From:` header). The script accepts both plain email and `Name <email>` formats.
 
 - **admin** → access to everything, all projects, no assignment needed
 - **member** → ingest, tasks, events, query, classify — for assigned projects only

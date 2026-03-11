@@ -29,6 +29,12 @@ import psycopg2
 
 def resolve_stakeholder(conn, sender: str):
     """Resolve sender string to (stakeholder_id, name, global_role_name) or None."""
+    # Parse "Name <email>" format
+    import re
+    email_match = re.search(r'<([^>]+)>', sender)
+    if email_match:
+        sender = email_match.group(1).strip()
+
     cur = conn.cursor()
 
     # 1. Try name match
