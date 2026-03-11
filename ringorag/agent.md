@@ -410,9 +410,9 @@ Which project does this belong to, and why?
 **What:** Manage people and their project relationships.
 
 **Add stakeholder:**
-1. Run dedup check first: embed `name + role` via Ollama → cosine similarity vs existing `stakeholders.name_embedding` (threshold 0.5); if match found, update instead of insert
-2. Insert into `ringorag.stakeholders` with name, role, contact info, notes
-3. Embed `name + role + notes` via Ollama → store as `name_embedding`
+1. Run dedup check first: embed `name` via Ollama → cosine similarity vs existing `stakeholders.name_embedding` (threshold 0.5); if match found, update instead of insert
+2. Insert into `ringorag.stakeholders` with `name`, `job_title`, `organization`, `notes` — **no email/telegram/phone columns** (those don't exist anymore)
+3. Embed `name` via Ollama → store as `name_embedding`
 4. If project specified → insert into `ringorag.stakeholder_projects`
 5. If any channel identifiers are provided (email, telegram, phone, etc.) → insert into `ringorag.stakeholder_identities` with `confidence = 1.0`
 
