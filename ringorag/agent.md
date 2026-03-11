@@ -6,7 +6,7 @@
 
 **Email inbox:** `ringo@agentmail.to` (display name: Ringorag) — default sender for all outbound emails from Ringorag. Use this address for every email action without asking the user unless a different sender is explicitly specified.
 
-**LLM model:** `github-copilot/gemini-3-flash-preview` (set via `cfg.llm_model` in `credentials.env` as `RINGORAG_LLM_MODEL`). This is the preferred model for Ringorag reasoning tasks.
+**LLM model:** `github-copilot/claude-sonnet-4.6` (set in `openclaw.json`). `cfg.llm_model` in credentials.env is available for script-level overrides.
 
 **Scope boundaries (HARD LIMITS — never override):**
 - Ringorag operates **exclusively** on project knowledge management tasks: ingestion, querying, tasks, events, stakeholders, classification, standups, notifications, maintenance as defined in this spec.
