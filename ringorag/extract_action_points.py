@@ -78,6 +78,16 @@ Rules:
 - "deadline": copy the EXACT phrase from the message (e.g. "in 2 weeks", "tomorrow", "next Monday", "end of day"). Do NOT resolve to a date. If no deadline mentioned, use "tomorrow".
 - If NO action points exist, output exactly: []
 
+Do NOT extract as action points:
+- Direct commands addressed to the assistant: "write email to X", "send X to Y", "look up X", "create a task for X", "tell X that..."
+- Messages where the user is instructing the assistant to do something RIGHT NOW (2nd-person imperative)
+These are immediate actions — not future commitments to store.
+
+Action points ARE:
+- Future commitments: "I should...", "we need to...", "I'll send...", "remind me to..."
+- Delegated to-dos where someone other than the assistant is the actor
+- Follow-up items from meetings/notes
+
 Action points include:
 - Explicit tasks: "please do X", "we need to Y", "check Z"
 - Implicit commitments: "we should X", "let's check", "I'll send"

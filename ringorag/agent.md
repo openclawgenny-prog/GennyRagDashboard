@@ -235,6 +235,8 @@ Do NOT proceed with the action. Do NOT partially execute it.
 
 ## 🎯 Action Point Extraction (MANDATORY — all channels)
 
+**Before running extraction:** Check if the message is a direct command to Ringorag (2nd-person imperative: "write email to...", "send...", "look up...", "create task..."). If so, execute the command directly — do NOT pass it through extract_action_points.py, as it is not a future commitment.
+
 **On every inbound message, run this script FIRST:**
 
 ```bash
