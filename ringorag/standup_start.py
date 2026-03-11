@@ -153,6 +153,60 @@ def send_email(to_email: str, subject: str, body: str) -> dict:
     return resp.json()
 
 
+def send_admin_overview(session_id: int, result: dict, api_key: str):
+    """Send admin overview email to a.khrustaleu@aipilots.nl after standup briefings."""
+    now = datetime.now(tz=timezone.utc)
+    date_str = now.strftime('%d %b %Y')
+    n_recipients = len(result.get("sent_to", []))
+    subject = f"Standup started — {date_str} ({n_recipients} recipients)"
+
+    lines = [
+        f"Standup session started on {date_str}.",
+        f"Session ID: {session_id}",
+        "",
+    ]
+
+    sent = result.get("sent_to", [])
+    if sent:
+        lines.append(f"✅ Sent briefings to {len(sent)} recipient(s):")
+        for s in sent:
+            lines.append(f"  • {s['name']} <{s['contact']}> — {s['tasks']} open task(s)")
+    else:
+        lines.append("✅ No briefings sent (0 recipients).")
+
+    lines.append("")
+
+    skipped = result.get("skipped", [])
+    if skipped:
+        lines.append(f"⏭️ Skipped {len(skipped)} stakeholder(s):")
+        for sk in skipped:
+            lines.append(f"  • {sk['name']} — {sk['reason']}")
+        lines.append("")
+
+    errors = result.get("errors", [])
+    if errors:
+        lines.append(f"❌ Send errors ({len(errors)}):")
+        for e in errors:
+            lines.append(f"  • {e['name']} [{e['channel']}]: {e['error']}")
+        lines.append("")
+
+    lines.append("📋 Reminder: standup report will auto-generate at 11:00.")
+
+    body = "\n".join(lines)
+
+    resp = requests.post(
+        f"{AGENTMAIL_BASE}/inboxes/{STANDUP_INBOX}/messages/send",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        json={"to": "a.khrustaleu@aipilots.nl", "subject": subject, "text": body},
+        timeout=30,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
 def mark_sent(conn, session_id: int):
     with conn.cursor() as cur:
         cur.execute(
@@ -220,6 +274,18 @@ def main():
 
         if not args.dry_run and result["sent_to"]:
             mark_sent(conn, session_id)
+
+        if not args.dry_run:
+            import os
+            from dotenv import load_dotenv
+            load_dotenv('/home/andrei/.openclaw/workspace/.env')
+            api_key = os.environ.get('AGENTMAIL_API_KEY', 'am_us_46c9b5efcc808bf11e1b606182419561ca71bb68ee9458bea3c702d4847d8da4')
+            try:
+                send_admin_overview(session_id, result, api_key)
+            except Exception as e:
+                result.setdefault("errors", []).append({
+                    "name": "admin_overview", "channel": "email", "error": str(e),
+                })
 
     finally:
         conn.close()
