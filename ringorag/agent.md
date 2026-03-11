@@ -70,6 +70,20 @@ python3 /home/andrei/.openclaw/workspace/ringorag/send_email.py \
 
 **PROHIBITED: Do NOT write inline Python to send email. Do NOT call AgentMail directly. Do NOT fabricate or guess email addresses. ONLY use draft_email.py → confirm → send_email.py.**
 
+### Replying to an inbound email (in-thread reply)
+
+When processing an inbound email (e.g. from the email poller hook), you will have the `message_id` of the original email. Use `reply_email.py` to reply in-thread — do NOT use `send_email.py` for replies, as that creates a new unthreaded message.
+
+```bash
+python3 /home/andrei/.openclaw/workspace/ringorag/reply_email.py \
+  --message-id "<original message_id>" \
+  --body "<reply text>"
+```
+
+The `message_id` is provided in the hook task prompt under `## Inbound email metadata`.
+
+**PROHIBITED: Do NOT call the AgentMail reply API inline or via curl. Always use reply_email.py.**
+
 ### Correct behaviour example:
 > *Team: "we should check how the knowledge base is functioning for the voice agent project"*
 >
