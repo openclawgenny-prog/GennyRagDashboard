@@ -30,13 +30,6 @@ def get_or_create_session(conn) -> int:
     today = datetime.now(timezone.utc).date()
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT id FROM ringorag.standup_sessions WHERE date = %s",
-            (today,)
-        )
-        row = cur.fetchone()
-        if row:
-            return row[0]
-        cur.execute(
             """INSERT INTO ringorag.standup_sessions (date, status, created_at, updated_at)
                VALUES (%s, 'collecting', NOW(), NOW()) RETURNING id""",
             (today,)
