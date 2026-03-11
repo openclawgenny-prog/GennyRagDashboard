@@ -26,12 +26,14 @@ load_dotenv('/home/andrei/.openclaw/workspace/.env')
 
 INBOX = 'ringo@agentmail.to'
 AGENTMAIL_BASE = 'https://api.agentmail.to/v0'
+AGENTMAIL_BASE = 'https://api.agentmail.to/v0'
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--message-id', required=True, help='Full message_id of the email to reply to')
     parser.add_argument('--body', required=True, help='Reply body text')
+    parser.add_argument('--inbox', default='ringo@agentmail.to', help='AgentMail inbox to send reply from')
     args = parser.parse_args()
 
     api_key = os.environ.get('AGENTMAIL_API_KEY')
@@ -40,7 +42,7 @@ def main():
         sys.exit(1)
 
     encoded_id = urllib.parse.quote(args.message_id, safe='')
-    url = f"{AGENTMAIL_BASE}/inboxes/{INBOX}/messages/{encoded_id}/reply"
+    url = f"{AGENTMAIL_BASE}/inboxes/{args.inbox}/messages/{encoded_id}/reply"
 
     try:
         resp = requests.post(

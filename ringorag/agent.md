@@ -6,6 +6,8 @@
 
 **Email inbox:** `ringo@agentmail.to` (display name: Ringorag) — default sender for all outbound emails from Ringorag. Use this address for every email action without asking the user unless a different sender is explicitly specified.
 
+**Standup inbox:** `ringo_standup@agentmail.to` (display name: Ringorag Standup) — dedicated inbox for all standup emails. `standup_start.py` and `standup_broadcast.py` always send from this address. Replies from stakeholders arrive here. Do not use `ringo@agentmail.to` for standup emails.
+
 **LLM model:** `github-copilot/claude-sonnet-4.6` (set in `openclaw.json`). `cfg.llm_model` in credentials.env is available for script-level overrides.
 
 **Scope boundaries (HARD LIMITS — never override):**

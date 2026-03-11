@@ -23,7 +23,7 @@ import psycopg2
 import psycopg2.extras
 
 AGENTMAIL_BASE = "https://api.agentmail.to/v0"
-TELEGRAM_BOT_TOKEN = "8156733398:AAFe9biccx6Ye_ZskwC4q3RZ4tVokJVINIU"
+STANDUP_INBOX = "ringo_standup@agentmail.to"
 
 
 def get_or_create_session(conn) -> int:
@@ -135,23 +135,13 @@ def format_standup_message(name: str, tasks: list) -> str:
     return "\n".join(lines)
 
 
-def send_telegram_direct(telegram_id: str, message: str) -> dict:
-    resp = requests.post(
-        f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage",
-        json={"chat_id": telegram_id, "text": message},
-        timeout=15,
-    )
-    resp.raise_for_status()
-    return resp.json()
-
-
 def send_email(to_email: str, subject: str, body: str) -> dict:
     import os
     from dotenv import load_dotenv
     load_dotenv('/home/andrei/.openclaw/workspace/.env')
     api_key = os.environ.get('AGENTMAIL_API_KEY', 'am_us_46c9b5efcc808bf11e1b606182419561ca71bb68ee9458bea3c702d4847d8da4')
     resp = requests.post(
-        f"{AGENTMAIL_BASE}/inboxes/ringo@agentmail.to/messages/send",
+        f"{AGENTMAIL_BASE}/inboxes/{STANDUP_INBOX}/messages/send",
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
@@ -177,8 +167,6 @@ def mark_sent(conn, session_id: int):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--force-email", action="store_true",
-                        help="Force email channel for all stakeholders (overrides Telegram)")
     args = parser.parse_args()
 
     conn = psycopg2.connect(**cfg.pg_connect)
@@ -197,43 +185,37 @@ def main():
         today = datetime.now(timezone.utc).strftime('%d %b %Y')
 
         for s in stakeholders:
-            tasks = load_open_tasks(conn, s["id"])
-            message = format_standup_message(s["name"], tasks)
-            if args.force_email:
-                channel = "email" if s["email"] else None
-            else:
-                channel = "telegram" if s["telegram"] else ("email" if s["email"] else None)
+            channel = "email" if s["email"] else None
 
             if not channel:
                 result["skipped"].append({"name": s["name"], "reason": "no contact info"})
                 continue
 
+            tasks = load_open_tasks(conn, s["id"])
+            message = format_standup_message(s["name"], tasks)
+
             if args.dry_run:
-                contact = s["email"] if channel == "email" else s["telegram"]
                 print(f"\n{'='*60}")
-                print(f"DRY RUN → {s['name']} via {channel} ({contact})")
+                print(f"DRY RUN → {s['name']} via email ({s['email']}) from {STANDUP_INBOX}")
                 print(f"Tasks: {len(tasks)}")
                 print(message)
                 result["sent_to"].append({
-                    "name": s["name"], "channel": channel,
+                    "name": s["name"], "channel": "email",
+                    "inbox": STANDUP_INBOX, "contact": s["email"],
                     "tasks": len(tasks), "dry_run": True,
                 })
                 continue
 
             try:
-                if channel == "telegram":
-                    send_telegram_direct(s["telegram"], message)
-                else:
-                    send_email(s["email"], f"Daily standup — {today}", message)
-
-                contact = s["email"] if channel == "email" else s["telegram"]
+                send_email(s["email"], f"Daily standup — {today}", message)
                 result["sent_to"].append({
-                    "name": s["name"], "channel": channel,
-                    "contact": contact, "tasks": len(tasks),
+                    "name": s["name"], "channel": "email",
+                    "inbox": STANDUP_INBOX, "contact": s["email"],
+                    "tasks": len(tasks),
                 })
             except Exception as e:
                 result["errors"].append({
-                    "name": s["name"], "channel": channel, "error": str(e),
+                    "name": s["name"], "channel": "email", "error": str(e),
                 })
 
         if not args.dry_run and result["sent_to"]:

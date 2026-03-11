@@ -3,10 +3,10 @@
 run_standup.py — Thin wrapper around standup_start.py.
 
 This is the entry point called by cron at 09:00 Mon–Fri.
-All logic lives in standup_start.py.
+All logic lives in standup_start.py. Emails are sent from ringo_standup@agentmail.to.
 
 Usage:
-    python3 run_standup.py [--dry-run] [--force-email]
+    python3 run_standup.py [--dry-run]
 """
 
 import sys

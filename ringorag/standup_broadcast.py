@@ -19,7 +19,7 @@ import psycopg2
 import psycopg2.extras
 
 AGENTMAIL_BASE = "https://api.agentmail.to/v0"
-TELEGRAM_BOT_TOKEN = "8156733398:AAFe9biccx6Ye_ZskwC4q3RZ4tVokJVINIU"
+STANDUP_INBOX = "ringo_standup@agentmail.to"
 
 
 def load_session(conn, session_id: int) -> dict:
@@ -40,23 +40,13 @@ def load_aipilots_stakeholders(conn) -> list:
         return cur.fetchall()
 
 
-def send_telegram(telegram_id: str, message: str) -> dict:
-    resp = requests.post(
-        f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage",
-        json={"chat_id": telegram_id, "text": message},
-        timeout=15,
-    )
-    resp.raise_for_status()
-    return resp.json()
-
-
 def send_email(to_email: str, subject: str, body: str) -> dict:
     import os
     from dotenv import load_dotenv
     load_dotenv('/home/andrei/.openclaw/workspace/.env')
     api_key = os.environ.get('AGENTMAIL_API_KEY', 'am_us_46c9b5efcc808bf11e1b606182419561ca71bb68ee9458bea3c702d4847d8da4')
     resp = requests.post(
-        f"{AGENTMAIL_BASE}/inboxes/ringo@agentmail.to/messages/send",
+        f"{AGENTMAIL_BASE}/inboxes/{STANDUP_INBOX}/messages/send",
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
         json={"to": to_email, "subject": subject, "text": body},
         timeout=30,
@@ -69,8 +59,6 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--session-id", required=True, type=int)
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--force-email", action="store_true",
-                        help="Force email channel for all stakeholders (overrides Telegram)")
     args = parser.parse_args()
 
     conn = psycopg2.connect(**cfg.pg_connect)
@@ -92,34 +80,27 @@ def main():
         stakeholders = load_aipilots_stakeholders(conn)
 
         for s in stakeholders:
-            if args.force_email:
-                channel = "email" if s["email"] else None
-            else:
-                channel = "telegram" if s["telegram"] else ("email" if s["email"] else None)
+            channel = "email" if s["email"] else None
             if not channel:
                 result["errors"].append({"name": s["name"], "reason": "no contact info"})
                 continue
 
-            contact = s["email"] if channel == "email" else s["telegram"]
+            contact = s["email"]
             if args.dry_run:
                 result["sent_to"].append({
-                    "name": s["name"], "channel": channel,
-                    "contact": contact, "dry_run": True,
+                    "name": s["name"], "channel": "email",
+                    "inbox": STANDUP_INBOX, "contact": contact, "dry_run": True,
                 })
                 continue
 
             try:
-                if channel == "telegram":
-                    send_telegram(s["telegram"], f"📊 {subject}\n\n{report}")
-                else:
-                    send_email(s["email"], subject, report)
-
+                send_email(contact, subject, report)
                 result["sent_to"].append({
-                    "name": s["name"], "channel": channel,
-                    "contact": contact,
+                    "name": s["name"], "channel": "email",
+                    "inbox": STANDUP_INBOX, "contact": contact,
                 })
             except Exception as e:
-                result["errors"].append({"name": s["name"], "channel": channel, "error": str(e)})
+                result["errors"].append({"name": s["name"], "channel": "email", "error": str(e)})
 
         if not args.dry_run and result["sent_to"]:
             with conn.cursor() as cur:

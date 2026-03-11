@@ -27,6 +27,7 @@ def main():
     parser.add_argument('--to', required=True, help='Recipient email address (resolved, not a name)')
     parser.add_argument('--subject', required=True)
     parser.add_argument('--body', required=True)
+    parser.add_argument('--inbox', default='ringo@agentmail.to', help='AgentMail inbox to send from')
     args = parser.parse_args()
 
     # Validate looks like an email
@@ -41,7 +42,7 @@ def main():
         from agentmail import AgentMail
         client = AgentMail(api_key=os.environ['AGENTMAIL_API_KEY'])
         result = client.inboxes.messages.send(
-            'ringo@agentmail.to',
+            args.inbox,
             to=args.to,
             subject=args.subject,
             text=args.body,
