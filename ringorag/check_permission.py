@@ -28,25 +28,27 @@ import psycopg2
 
 
 def resolve_stakeholder(conn, sender: str):
-    """Resolve sender string to (stakeholder_id, name, global_role) or None."""
+    """Resolve sender string to (stakeholder_id, name, global_role_name) or None."""
     cur = conn.cursor()
 
-    # 1. Try exact name match first (most reliable for human-entered names)
+    # 1. Try name match
     cur.execute("""
-        SELECT id, name, permission_level
-        FROM ringorag.stakeholders
-        WHERE name ILIKE %s
+        SELECT s.id, s.name, COALESCE(r.name, 'member') AS global_role
+        FROM ringorag.stakeholders s
+        LEFT JOIN ringorag.roles r ON r.id = s.permission_role_id
+        WHERE s.name ILIKE %s
         LIMIT 1
     """, (f"%{sender}%",))
     row = cur.fetchone()
     if row:
         return row
 
-    # 2. Match via stakeholder_identities (identifier or label)
+    # 2. Match via stakeholder_identities
     cur.execute("""
-        SELECT s.id, s.name, s.permission_level
+        SELECT s.id, s.name, COALESCE(r.name, 'member') AS global_role
         FROM ringorag.stakeholder_identities si
         JOIN ringorag.stakeholders s ON s.id = si.stakeholder_id
+        LEFT JOIN ringorag.roles r ON r.id = s.permission_role_id
         WHERE si.identifier ILIKE %s OR si.label ILIKE %s
         ORDER BY si.confidence DESC
         LIMIT 1
@@ -57,9 +59,10 @@ def resolve_stakeholder(conn, sender: str):
 
     # 3. Fallback: telegram/notes fields
     cur.execute("""
-        SELECT id, name, permission_level
-        FROM ringorag.stakeholders
-        WHERE telegram ILIKE %s OR notes ILIKE %s
+        SELECT s.id, s.name, COALESCE(r.name, 'member') AS global_role
+        FROM ringorag.stakeholders s
+        LEFT JOIN ringorag.roles r ON r.id = s.permission_role_id
+        WHERE s.telegram ILIKE %s OR s.notes ILIKE %s
         LIMIT 1
     """, (f"%{sender}%", f"%{sender}%"))
     return cur.fetchone()
@@ -76,11 +79,13 @@ def resolve_project(conn, project_name: str):
 
 
 def get_project_assignment(conn, stakeholder_id: int, project_id: int):
-    """Return the relationship/role for this stakeholder+project, or None."""
+    """Return role name for this stakeholder+project, or None."""
     cur = conn.cursor()
     cur.execute("""
-        SELECT relationship FROM ringorag.stakeholder_projects
-        WHERE stakeholder_id = %s AND project_id = %s
+        SELECT r.name
+        FROM ringorag.stakeholder_projects sp
+        JOIN ringorag.roles r ON r.id = sp.role_id
+        WHERE sp.stakeholder_id = %s AND sp.project_id = %s
         LIMIT 1
     """, (stakeholder_id, project_id))
     row = cur.fetchone()
@@ -98,9 +103,10 @@ def list_accessible_projects(conn, stakeholder_id: int, global_role: str):
             for r in cur.fetchall()
         ]
     cur.execute("""
-        SELECT rp.id, rp.name, sp.relationship
+        SELECT rp.id, rp.name, r.name AS role
         FROM ringorag.stakeholder_projects sp
         JOIN public.rag_projects rp ON rp.id = sp.project_id
+        JOIN ringorag.roles r ON r.id = sp.role_id
         WHERE sp.stakeholder_id = %s
         ORDER BY rp.name
     """, (stakeholder_id,))
@@ -140,7 +146,6 @@ def main():
         sys.exit(1)
 
     stakeholder_id, stakeholder_name, global_role = row
-    global_role = global_role or "viewer"
 
     # --list-projects mode
     if args.list_projects:

@@ -6,6 +6,7 @@ Usage:
     python3 list_roles.py                              # all stakeholders summary
     python3 list_roles.py --stakeholder "Elo"          # role + all assigned projects
     python3 list_roles.py --project "PvF TV service"   # all with access to project
+    python3 list_roles.py --list-roles                 # show roles table
 """
 
 import sys
@@ -20,11 +21,22 @@ def main():
     parser = argparse.ArgumentParser(description="List stakeholder roles and project assignments.")
     parser.add_argument("--stakeholder", help="Filter by stakeholder name (ILIKE)")
     parser.add_argument("--project", help="Filter by project name (ILIKE)")
+    parser.add_argument("--list-roles", action="store_true", help="Show the roles table")
     args = parser.parse_args()
 
     try:
         conn = psycopg2.connect(**cfg.pg_connect)
         cur = conn.cursor()
+
+        if args.list_roles:
+            cur.execute("SELECT id, name, description FROM ringorag.roles ORDER BY id")
+            rows = cur.fetchall()
+            print(f"{'ID':<4} {'Name':<10} Description")
+            print("-" * 70)
+            for rid, rname, rdesc in rows:
+                print(f"{rid:<4} {rname:<10} {rdesc or ''}")
+            conn.close()
+            return
 
         if args.project:
             # Show all stakeholders with access to this project (explicit + implicit admins)
@@ -49,8 +61,10 @@ def main():
         elif args.stakeholder:
             # Show one stakeholder's global role + all assigned projects
             cur.execute("""
-                SELECT id, name, permission_level FROM ringorag.stakeholders
-                WHERE name ILIKE %s LIMIT 1
+                SELECT s.id, s.name, COALESCE(r.name, 'member') AS global_role
+                FROM ringorag.stakeholders s
+                LEFT JOIN ringorag.roles r ON r.id = s.permission_role_id
+                WHERE s.name ILIKE %s LIMIT 1
             """, (f"%{args.stakeholder}%",))
             row = cur.fetchone()
             if not row:
@@ -58,7 +72,6 @@ def main():
                 conn.close()
                 sys.exit(1)
             sid, sname, global_role = row
-            global_role = global_role or "viewer"
             print(f"Stakeholder: {sname}  (id={sid})  global_role={global_role}\n")
 
             cur.execute("""
@@ -88,7 +101,7 @@ def main():
             print("-" * 70)
             for sid, name, role, count, implicit in rows:
                 implicit_str = "yes (admin)" if implicit else "no"
-                print(f"{sid:<4} {name:<30} {role or 'viewer':<12} {count:<10} {implicit_str}")
+                print(f"{sid:<4} {name:<30} {role or 'member':<12} {count:<10} {implicit_str}")
 
         conn.close()
 

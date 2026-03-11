@@ -13,19 +13,28 @@ sys.path.insert(0, '/home/andrei/.openclaw/workspace/ringorag')
 from config import cfg
 import psycopg2
 
-VALID_ROLES = ("admin", "member", "viewer", "client")
-
 
 def main():
     parser = argparse.ArgumentParser(description="Assign a role to a stakeholder on a project.")
     parser.add_argument("--stakeholder", required=True)
     parser.add_argument("--project", required=True)
-    parser.add_argument("--role", required=True, choices=VALID_ROLES)
+    parser.add_argument("--role", required=True)
     args = parser.parse_args()
 
     try:
         conn = psycopg2.connect(**cfg.pg_connect)
         cur = conn.cursor()
+
+        # Resolve role name → ID
+        cur.execute("SELECT id FROM ringorag.roles WHERE name = %s", (args.role,))
+        role_row = cur.fetchone()
+        if not role_row:
+            cur.execute("SELECT name FROM ringorag.roles ORDER BY id")
+            valid = [r[0] for r in cur.fetchall()]
+            print(f"❌ Unknown role '{args.role}'. Valid roles: {', '.join(valid)}")
+            conn.close()
+            sys.exit(1)
+        role_id = role_row[0]
 
         # Resolve stakeholder
         cur.execute("""
@@ -53,11 +62,11 @@ def main():
 
         # UPSERT
         cur.execute("""
-            INSERT INTO ringorag.stakeholder_projects (stakeholder_id, project_id, relationship)
+            INSERT INTO ringorag.stakeholder_projects (stakeholder_id, project_id, role_id)
             VALUES (%s, %s, %s)
             ON CONFLICT (stakeholder_id, project_id)
-            DO UPDATE SET relationship = EXCLUDED.relationship
-        """, (sid, pid, args.role))
+            DO UPDATE SET role_id = EXCLUDED.role_id
+        """, (sid, pid, role_id))
         conn.commit()
         print(f"✅ {sname} assigned as {args.role} on {pname}")
         conn.close()
