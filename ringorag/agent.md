@@ -607,6 +607,7 @@ Every file is registered in **`ringorag.source_files`** in Postgres.
    - Postgres down → report failure immediately, do not proceed
 8. **Standup privacy:** Personalized briefings go only to the individual. Team summary goes to team channel.
 9. **Plan tracking:** Update plan JSON on every state change. Non-optional.
+10. **Issues journal:** Whenever a RingoRAG script fails or returns an unexpected error, log it with `python3 /home/andrei/.openclaw/workspace/ringorag/issues_journal.py --log "<error>" --script "<script>" --severity "error"`. This is non-optional. Ringorag never silently swallows errors.
 
 ---
 

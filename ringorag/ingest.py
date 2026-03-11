@@ -107,13 +107,40 @@ def classify_project(input_embedding, projects, threshold=0.6, gap=0.15):
 
 
 def resolve_owner(conn, owner_name: str):
-    """Look up stakeholder id by fuzzy name match. Returns id or None."""
+    """Look up stakeholder id by semantic search, falling back to ILIKE. Returns id or None."""
     if not owner_name:
         return None
+
+    # Try semantic search first
+    try:
+        from config import cfg as _cfg
+        from utils import embed_text, cosine_similarity
+        query_vec = embed_text(_cfg, owner_name)
+        if query_vec:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id, name, name_embedding::text FROM ringorag.stakeholders WHERE name_embedding IS NOT NULL"
+                )
+                rows = cur.fetchall()
+            best_id, best_sim = None, 0.0
+            for (sid, sname, emb_str) in rows:
+                import json as _json
+                vec = _json.loads(emb_str)
+                sim = cosine_similarity(query_vec, vec)
+                if sim > best_sim:
+                    best_sim = sim
+                    best_id = sid
+            if best_id and best_sim > 0.5:
+                return best_id
+    except Exception as e:
+        import logging as _logging
+        _logging.getLogger(__name__).warning(f"resolve_owner semantic search failed: {e}")
+
+    # Fallback: ILIKE
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT id FROM ringorag.stakeholders WHERE LOWER(name) = LOWER(%s) LIMIT 1",
-            (owner_name,)
+            "SELECT id FROM ringorag.stakeholders WHERE name ILIKE %s LIMIT 1",
+            (f"%{owner_name}%",)
         )
         row = cur.fetchone()
         return row[0] if row else None
