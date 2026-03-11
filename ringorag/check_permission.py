@@ -57,12 +57,16 @@ def resolve_stakeholder(conn, sender: str):
     if row:
         return row
 
-    # 3. Fallback: telegram/notes fields
+    # 3. Fallback: search via stakeholder_identities
     cur.execute("""
         SELECT s.id, s.name, COALESCE(r.name, 'member') AS global_role
         FROM ringorag.stakeholders s
         LEFT JOIN ringorag.roles r ON r.id = s.permission_role_id
-        WHERE s.telegram ILIKE %s OR s.notes ILIKE %s
+        WHERE EXISTS (
+          SELECT 1 FROM ringorag.stakeholder_identities si
+          WHERE si.stakeholder_id = s.id AND si.identifier ILIKE %s
+        )
+        OR s.name ILIKE %s
         LIMIT 1
     """, (f"%{sender}%", f"%{sender}%"))
     return cur.fetchone()

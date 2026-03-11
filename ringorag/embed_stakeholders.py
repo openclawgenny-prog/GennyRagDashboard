@@ -18,7 +18,7 @@ def main():
     try:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, name, role FROM ringorag.stakeholders ORDER BY id"
+                "SELECT id, name, job_title FROM ringorag.stakeholders ORDER BY id"
             )
             rows = cur.fetchall()
 
