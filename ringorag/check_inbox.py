@@ -22,9 +22,12 @@ from dotenv import load_dotenv
 
 load_dotenv('/home/andrei/.openclaw/workspace/.env')
 
-INBOX = 'ringo@agentmail.to'
+DEFAULT_INBOX = 'ringo@agentmail.to'
 API_KEY = os.environ['AGENTMAIL_API_KEY']
 AGENTMAIL_BASE = 'https://api.agentmail.to/v0'
+
+# Set at runtime by main()
+INBOX = DEFAULT_INBOX
 STATE_FILE = Path('/tmp/ringorag_inbox_last_seen.txt')
 
 # OpenClaw gateway
@@ -116,7 +119,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--since-minutes', type=int, default=10)
     parser.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--inbox', default=DEFAULT_INBOX, help='AgentMail inbox to poll')
     args = parser.parse_args()
+
+    global INBOX, STATE_FILE
+    INBOX = args.inbox
+    STATE_FILE = Path(f'/tmp/ringorag_inbox_last_seen_{INBOX.replace("@","_").replace(".","_")}.txt')
 
     messages = list_messages()
     if not messages:
