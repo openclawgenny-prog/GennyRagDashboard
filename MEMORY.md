@@ -62,22 +62,30 @@
 
 ## Agent Implementation Best Practices
 
-### Pattern: Deterministic Python Scripts for Agent Actions (learned 2026-03-11)
+### Pattern: ReAct + Deterministic Scripts (learned 2026-03-11)
 
-When building agents that perform structured operations (email processing, DB lookups, permission checks, ingestion, classification), **never have the LLM implement the logic inline**. Instead:
+**Name:** ReAct (Reason + Act) with deterministic tools — also called "Thin LLM, Fat Tools"
 
-1. **Offload all deterministic steps to Python scripts** — DB queries, API calls, file ops, permission checks, email parsing, classification, embedding. Scripts are fast, testable, and don't burn LLM tokens.
-2. **LLM orchestrates, scripts execute** — the agent reads JSON output and decides what to do next. It never guesses DB content from memory or context.
-3. **Scripts return structured JSON** — agent branches on `allowed`, `found`, `error` fields. No ambiguity, no hallucination.
-4. **LLM only for reasoning steps** — natural language understanding, ambiguity resolution, drafting replies, synthesizing summaries. Everything with a deterministic answer → script.
-5. **Real-world example (Ringorag):**
-   - `check_permission.py` → is this sender allowed?
-   - `classify_project.py` → which project does this belong to?
-   - `extract_action_points.py` → what tasks/events are in this text?
-   - `resolve_contact.py` → what's this person's email?
-   - LLM reads outputs and decides next action, writes replies, handles ambiguity
+**Core principle:** LLM reasons and decides. Scripts execute. Never mix them.
 
-**Key insight from bug chain (2026-03-11):** Two bugs in `email_poller.py` were both cases where deterministic logic (stakeholder lookup, URL construction) was done ad-hoc inline instead of through a validated script — causing silent failures. Scripts with clear contracts prevent this class of bug entirely.
+| LLM does | Scripts do |
+|---|---|
+| Interpret intent | DB queries |
+| Decide next action | API calls |
+| Draft replies | Permission checks |
+| Handle ambiguity | Classification/embedding |
+| Synthesize results | File operations |
 
-**Rule of thumb:** If you can write a unit test for it, it belongs in a script, not in the LLM prompt.
+**Implementation rules (apply to every agent I build):**
+1. For every deterministic operation → create a Python script with JSON output
+2. Script contract: `{"status": "ok/error", ...data..., "AGENT_INSTRUCTION": "..."}` — LLM reads and acts
+3. Task prompts tell the agent WHICH scripts to call, not HOW to implement the logic
+4. Never put raw API calls, SQL, or curl in an agent prompt — always a script
+5. If you can unit-test it → it's a script
+
+**Real-world validation (Ringorag bugs, 2026-03-11):**
+- Stakeholder lookup inline → wrong table, silent 404 → fixed by proper `lookup_stakeholder()` script
+- AgentMail reply inline in prompt → server errors, broken threading → fixed by `reply_email.py`
+- URL construction inline → encoding bug, body not found → fixed in `email_poller.py`
+
 
