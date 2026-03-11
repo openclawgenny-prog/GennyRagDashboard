@@ -54,40 +54,21 @@
 When the user says **"write email to X"**, **"send email to X"**, **"ask X..."**, **"tell X..."** — this is a **direct command to act NOW**, not a project note.
 
 **Exact steps for email commands — follow in order, no skipping:**
-1. **FIRST:** Run `draft_email.py` — it resolves the contact AND produces the draft in one call:
-
+1. Run `draft_email.py` to resolve contact and produce draft:
 ```bash
 python3 /home/andrei/.openclaw/workspace/ringorag/draft_email.py \
-  --to "<person name>" \
-  --subject "<subject>" \
-  --body "<body text>"
+  --to "<person name>" --subject "<subject>" --body "<body text>"
 ```
-
-2. Print the `draft` field from the JSON output verbatim to the user.
-3. **Wait for user confirmation.** Do NOT send yet.
-4. If `status=not_found` → tell user the stakeholder wasn't found, ask for email.
-5. If `status=ambiguous` → list candidates, ask user to clarify.
-6. On user confirmation (yes/send/ok) → send using the `email` field from the JSON:
-
-```python
-import os
-from dotenv import load_dotenv
-from agentmail import AgentMail
-
-load_dotenv('/home/andrei/.openclaw/workspace/.env')
-client = AgentMail(api_key=os.environ['AGENTMAIL_API_KEY'])
-result = client.inboxes.messages.send(
-    'ringo@agentmail.to',
-    to='<email from draft_email.py output>',
-    subject='<subject>',
-    text='<body>'
-)
-print(result.message_id)
+2. Print the `draft` field from output verbatim. Follow the `AGENT_INSTRUCTION` in the output.
+3. **STOP. Wait for user confirmation. Do not proceed.**
+4. On confirmation → run `send_email.py` using the `email` field from step 1 output:
+```bash
+python3 /home/andrei/.openclaw/workspace/ringorag/send_email.py \
+  --to "<email from draft_email.py>" --subject "<subject>" --body "<body>"
 ```
+5. Follow the `AGENT_INSTRUCTION` in the output.
 
-7. Confirm: "✅ Email sent to <name> (<email>)"
-
-**Do NOT fabricate or guess email addresses. Do NOT send without confirmation. Do NOT skip draft_email.py.**
+**PROHIBITED: Do NOT write inline Python to send email. Do NOT call AgentMail directly. Do NOT fabricate or guess email addresses. ONLY use draft_email.py → confirm → send_email.py.**
 
 ### Correct behaviour example:
 > *Team: "we should check how the knowledge base is functioning for the voice agent project"*
