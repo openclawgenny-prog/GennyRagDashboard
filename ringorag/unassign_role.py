@@ -38,7 +38,7 @@ def main():
 
         # Resolve project
         cur.execute("""
-            SELECT id, name FROM public.rag_projects
+            SELECT id, name FROM ringorag.rag_projects
             WHERE name ILIKE %s LIMIT 1
         """, (f"%{args.project}%",))
         prow = cur.fetchone()

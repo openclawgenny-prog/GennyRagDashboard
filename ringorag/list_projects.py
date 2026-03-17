@@ -12,7 +12,7 @@ conn = psycopg2.connect(**cfg.pg_connect)
 cur = conn.cursor()
 cur.execute("""
     SELECT name, description
-    FROM public.rag_projects
+    FROM ringorag.rag_projects
     ORDER BY name
 """)
 rows = cur.fetchall()

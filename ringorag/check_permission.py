@@ -64,7 +64,7 @@ def resolve_project(conn, project_name: str):
     """Resolve project name to (project_id, project_name) or None."""
     cur = conn.cursor()
     cur.execute("""
-        SELECT id, name FROM public.rag_projects
+        SELECT id, name FROM ringorag.rag_projects
         WHERE name ILIKE %s LIMIT 1
     """, (f"%{project_name}%",))
     return cur.fetchone()
@@ -88,7 +88,7 @@ def list_accessible_projects(conn, stakeholder_id: int, global_role: str):
     """Return list of {project_id, project_name, project_role, assignment}."""
     cur = conn.cursor()
     if global_role == 'admin':
-        cur.execute("SELECT id, name FROM public.rag_projects ORDER BY name")
+        cur.execute("SELECT id, name FROM ringorag.rag_projects ORDER BY name")
         return [
             {"project_id": r[0], "project_name": r[1],
              "project_role": "admin", "assignment": "implicit"}
@@ -97,7 +97,7 @@ def list_accessible_projects(conn, stakeholder_id: int, global_role: str):
     cur.execute("""
         SELECT rp.id, rp.name, r.name AS role
         FROM ringorag.stakeholder_projects sp
-        JOIN public.rag_projects rp ON rp.id = sp.project_id
+        JOIN ringorag.rag_projects rp ON rp.id = sp.project_id
         JOIN ringorag.roles r ON r.id = sp.role_id
         WHERE sp.stakeholder_id = %s
         ORDER BY rp.name

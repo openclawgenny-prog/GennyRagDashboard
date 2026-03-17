@@ -50,7 +50,7 @@ def main():
             with conn.cursor() as cur:
                 cur.execute("""
                     SELECT p.name FROM ringorag.stakeholder_projects sp
-                    JOIN public.rag_projects p ON p.id = sp.project_id
+                    JOIN ringorag.rag_projects p ON p.id = sp.project_id
                     WHERE sp.stakeholder_id = %s
                 """, (sid,))
                 projects = [r[0] for r in cur.fetchall()]

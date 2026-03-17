@@ -92,11 +92,11 @@ def resolve_deadline(deadline_str: str) -> datetime:
 
 def find_project(conn, project_name: str) -> tuple:
     with conn.cursor() as cur:
-        cur.execute("SELECT id, name FROM public.rag_projects WHERE LOWER(name) = LOWER(%s) LIMIT 1", (project_name,))
+        cur.execute("SELECT id, name FROM ringorag.rag_projects WHERE LOWER(name) = LOWER(%s) LIMIT 1", (project_name,))
         row = cur.fetchone()
         if row:
             return row
-        cur.execute("SELECT id, name FROM public.rag_projects WHERE LOWER(name) LIKE LOWER(%s) LIMIT 1", (f"%{project_name}%",))
+        cur.execute("SELECT id, name FROM ringorag.rag_projects WHERE LOWER(name) LIKE LOWER(%s) LIMIT 1", (f"%{project_name}%",))
         row = cur.fetchone()
         return row if row else (None, None)
 

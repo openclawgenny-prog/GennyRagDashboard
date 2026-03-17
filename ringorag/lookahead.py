@@ -31,7 +31,7 @@ def lookahead(project_name: str = None) -> dict:
         if project_name:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT id FROM public.rag_projects WHERE LOWER(name) = LOWER(%s) LIMIT 1",
+                    "SELECT id FROM ringorag.rag_projects WHERE LOWER(name) = LOWER(%s) LIMIT 1",
                     (project_name,)
                 )
                 row = cur.fetchone()
@@ -47,7 +47,7 @@ def lookahead(project_name: str = None) -> dict:
             SELECT t.id, t.title, t.status, t.deadline, t.priority, t.project_id,
                    p.name AS project_name, s.name AS owner_name
             FROM ringorag.tasks t
-            JOIN public.rag_projects p ON p.id = t.project_id
+            JOIN ringorag.rag_projects p ON p.id = t.project_id
             LEFT JOIN ringorag.stakeholders s ON s.id = t.owner_id
             WHERE t.deadline BETWEEN NOW() AND NOW() + INTERVAL '{days} days'
             {'AND t.project_id = %s' if project_id_filter else ''}
@@ -65,7 +65,7 @@ def lookahead(project_name: str = None) -> dict:
             SELECT t.id, t.title, t.status, t.deadline, t.priority, t.project_id,
                    p.name AS project_name, s.name AS owner_name
             FROM ringorag.tasks t
-            JOIN public.rag_projects p ON p.id = t.project_id
+            JOIN ringorag.rag_projects p ON p.id = t.project_id
             LEFT JOIN ringorag.stakeholders s ON s.id = t.owner_id
             WHERE t.status = 'blocked'
             {'AND t.project_id = %s' if project_id_filter else ''}
@@ -83,7 +83,7 @@ def lookahead(project_name: str = None) -> dict:
             SELECT e.id, e.title, e.date, e.description, e.project_id,
                    p.name AS project_name
             FROM ringorag.events e
-            JOIN public.rag_projects p ON p.id = e.project_id
+            JOIN ringorag.rag_projects p ON p.id = e.project_id
             WHERE e.date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '{days} days'
             {'AND e.project_id = %s' if project_id_filter else ''}
             ORDER BY e.date ASC

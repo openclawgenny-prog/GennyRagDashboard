@@ -20,7 +20,7 @@ from utils import embed_text, haystack_search as _haystack_search, cosine_simila
 
 def load_projects(conn) -> list:
     with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-        cur.execute("SELECT id, name, description_embedding FROM public.rag_projects ORDER BY name")
+        cur.execute("SELECT id, name, description_embedding FROM ringorag.rag_projects ORDER BY name")
         rows = cur.fetchall()
     result = []
     for r in rows:

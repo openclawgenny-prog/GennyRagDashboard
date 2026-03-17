@@ -28,17 +28,17 @@ PROTECTED_PROJECTS = {"tobeclassified"}
 
 def find_project(cur, name: str):
     """Find project by exact name then LIKE. Returns (id, name) or None."""
-    cur.execute("SELECT id, name FROM public.rag_projects WHERE name = %s", (name,))
+    cur.execute("SELECT id, name FROM ringorag.rag_projects WHERE name = %s", (name,))
     row = cur.fetchone()
     if row:
         return row
-    cur.execute("SELECT id, name FROM public.rag_projects WHERE name ILIKE %s", (f"%{name}%",))
+    cur.execute("SELECT id, name FROM ringorag.rag_projects WHERE name ILIKE %s", (f"%{name}%",))
     row = cur.fetchone()
     return row
 
 
 def find_tobeclassified(cur):
-    cur.execute("SELECT id FROM public.rag_projects WHERE name = 'ToBeClassified'")
+    cur.execute("SELECT id FROM ringorag.rag_projects WHERE name = 'ToBeClassified'")
     row = cur.fetchone()
     if not row:
         raise RuntimeError("ToBeClassified project not found in DB")
@@ -213,7 +213,7 @@ def main():
         moved["pending_classification_reopened"] = cur.rowcount
 
         # Delete the project
-        cur.execute("DELETE FROM public.rag_projects WHERE id = %s", (project_id,))
+        cur.execute("DELETE FROM ringorag.rag_projects WHERE id = %s", (project_id,))
 
         conn.commit()
 

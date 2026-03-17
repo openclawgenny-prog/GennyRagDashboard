@@ -54,16 +54,16 @@ def load_pending(conn, pending_id: int) -> dict:
 def find_project(conn, project_name: str) -> dict:
     with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
         # Exact match first
-        cur.execute("SELECT id, name, description FROM public.rag_projects WHERE LOWER(name) = LOWER(%s)", (project_name,))
+        cur.execute("SELECT id, name, description FROM ringorag.rag_projects WHERE LOWER(name) = LOWER(%s)", (project_name,))
         row = cur.fetchone()
         if row:
             return dict(row)
         # LIKE fallback
-        cur.execute("SELECT id, name, description FROM public.rag_projects WHERE LOWER(name) LIKE LOWER(%s) LIMIT 1", (f"%{project_name}%",))
+        cur.execute("SELECT id, name, description FROM ringorag.rag_projects WHERE LOWER(name) LIKE LOWER(%s) LIMIT 1", (f"%{project_name}%",))
         row = cur.fetchone()
         if row:
             return dict(row)
-    raise ValueError(f"Project '{project_name}' not found in public.rag_projects")
+    raise ValueError(f"Project '{project_name}' not found in ringorag.rag_projects")
 
 
 def mark_resolved(conn, pending_id: int, project_id: int):
@@ -83,7 +83,7 @@ def update_project_description(conn, project_id: int, project: dict, explanation
 
     with conn.cursor() as cur:
         cur.execute(
-            "UPDATE public.rag_projects SET description=%s, description_embedding=%s::vector WHERE id=%s",
+            "UPDATE ringorag.rag_projects SET description=%s, description_embedding=%s::vector WHERE id=%s",
             (new_desc, emb_str, project_id),
         )
 

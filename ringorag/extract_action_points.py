@@ -43,7 +43,7 @@ def get_project_names() -> list[str]:
     try:
         conn = psycopg2.connect(**cfg.pg_connect)
         cur = conn.cursor()
-        cur.execute("SELECT name FROM public.rag_projects ORDER BY name")
+        cur.execute("SELECT name FROM ringorag.rag_projects ORDER BY name")
         names = [r[0] for r in cur.fetchall()]
         conn.close()
         return names

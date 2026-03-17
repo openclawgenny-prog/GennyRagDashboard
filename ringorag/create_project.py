@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-create_project.py — Create a new project in public.rag_projects.
+create_project.py — Create a new project in ringorag.rag_projects.
 
 Usage:
     python3 create_project.py \
@@ -57,7 +57,7 @@ def main():
     try:
         with conn.cursor() as cur:
             # Check for existing project
-            cur.execute("SELECT id, name FROM public.rag_projects WHERE LOWER(name) = LOWER(%s) LIMIT 1", (name,))
+            cur.execute("SELECT id, name FROM ringorag.rag_projects WHERE LOWER(name) = LOWER(%s) LIMIT 1", (name,))
             existing = cur.fetchone()
             if existing:
                 print(json.dumps({"status": "error", "message": f"Project already exists with id={existing[0]}: {existing[1]}"}))
@@ -86,13 +86,13 @@ def main():
             if embedding is not None:
                 embedding_str = "[" + ",".join(str(x) for x in embedding) + "]"
                 cur.execute(
-                    "INSERT INTO public.rag_projects (name, description, description_embedding, created) "
+                    "INSERT INTO ringorag.rag_projects (name, description, description_embedding, created) "
                     "VALUES (%s, %s, %s::vector, %s) RETURNING id",
                     (name, description, embedding_str, now)
                 )
             else:
                 cur.execute(
-                    "INSERT INTO public.rag_projects (name, description, created) "
+                    "INSERT INTO ringorag.rag_projects (name, description, created) "
                     "VALUES (%s, %s, %s) RETURNING id",
                     (name, description, now)
                 )

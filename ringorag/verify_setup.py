@@ -69,7 +69,7 @@ def check_postgres():
         # 3. ToBeClassified project
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id FROM public.rag_projects WHERE name = 'ToBeClassified' LIMIT 1"
+                "SELECT id FROM ringorag.rag_projects WHERE name = 'ToBeClassified' LIMIT 1"
             )
             row = cur.fetchone()
         if row:

@@ -66,7 +66,7 @@ def load_projects(conn) -> list:
     with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
         cur.execute("""
             SELECT id, name, description, description_embedding
-            FROM public.rag_projects
+            FROM ringorag.rag_projects
             ORDER BY name
         """)
         rows = cur.fetchall()
@@ -218,7 +218,7 @@ def ingest(raw_text: str, project_name: str = None) -> dict:
             if matched:
                 assigned_project = {"id": matched[0]["id"], "name": matched[0]["name"], "similarity": 1.0}
             else:
-                result["errors"].append(f"Project '{project_name}' not found in public.rag_projects")
+                result["errors"].append(f"Project '{project_name}' not found in ringorag.rag_projects")
                 return result
         else:
             assigned_project, scores = classify_project(

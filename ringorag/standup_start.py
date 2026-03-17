@@ -58,7 +58,7 @@ def load_open_tasks(conn, stakeholder_id: int) -> list:
             SELECT t.id, t.title, t.status, t.priority, t.deadline,
                    p.name AS project_name
             FROM ringorag.tasks t
-            LEFT JOIN public.rag_projects p ON p.id = t.project_id
+            LEFT JOIN ringorag.rag_projects p ON p.id = t.project_id
             WHERE t.owner_id = %s
               AND t.status NOT IN ('done', 'cancelled')
             ORDER BY p.name ASC NULLS LAST, t.deadline ASC NULLS LAST

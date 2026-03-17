@@ -43,10 +43,10 @@ def main():
     cur = conn.cursor()
 
     if args.force:
-        cur.execute("SELECT id, name, description FROM public.rag_projects ORDER BY id")
+        cur.execute("SELECT id, name, description FROM ringorag.rag_projects ORDER BY id")
     else:
         cur.execute("""
-            SELECT id, name, description FROM public.rag_projects
+            SELECT id, name, description FROM ringorag.rag_projects
             WHERE description_embedding IS NULL
               AND description IS NOT NULL AND description != ''
             ORDER BY id
@@ -68,7 +68,7 @@ def main():
             print(f"    ✗ embedding failed (Ollama unavailable)")
             continue
         cur.execute(
-            "UPDATE public.rag_projects SET description_embedding = %s WHERE id = %s",
+            "UPDATE ringorag.rag_projects SET description_embedding = %s WHERE id = %s",
             (emb, pid)
         )
         print(f"    ✓ {len(emb)} dims")
