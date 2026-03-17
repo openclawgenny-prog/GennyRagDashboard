@@ -44,9 +44,95 @@ Match the level of specificity to the task's fragility and variability:
 
 Think of Claude as exploring a path: a narrow bridge with cliffs needs specific guardrails (low freedom), while an open field allows many routes (high freedom).
 
-### Anatomy of a Skill
+### Skill Types
 
-Every skill consists of a required SKILL.md file and optional bundled resources:
+There are two distinct skill types. Choose the right one before creating anything.
+
+#### Type 1: Standard Skill (knowledge/workflow, triggered by main agent)
+Used when: the skill provides instructions for the **main agent** to follow (e.g. weather, agentmail, git-master workflow). Triggered by matching `description` in `SKILL.md`.
+
+Structure:
+```
+skill-name/
+├── SKILL.md (required) — frontmatter + instructions
+└── Bundled Resources (optional)
+    ├── scripts/
+    ├── references/
+    └── assets/
+```
+
+SKILL.md frontmatter has exactly TWO fields:
+```yaml
+---
+name: skill-name
+description: "What it does and when to use it."
+---
+```
+⚠️ Do NOT add `skillFile`, `model`, `id`, `tags`, or any other fields to SKILL.md frontmatter — they break openclaw.json parsing.
+
+---
+
+#### Type 2: Spawnable Subagent (specialist, spawned via sessions_spawn)
+Used when: the skill defines a **specialist subagent** that gets spawned by the PM or main agent (e.g. coding-engineer, ux-designer, tester-debugger). Requires an `agent.md` file — **not** a SKILL.md as primary config.
+
+Structure:
+```
+skill-name/
+├── agent.md (required) — subagent identity, model, system prompt
+├── SKILL.md (optional) — extended instructions loaded into agent context
+└── Bundled Resources (optional)
+```
+
+`agent.md` frontmatter format:
+```yaml
+---
+id: skill-name
+description: "What this agent does and when to spawn it."
+tags: [spawnable, domain, role]
+
+# Model Configuration
+model:
+  primary: github-copilot/claude-sonnet-4.6
+  fallback: github-copilot/gpt-5-mini   # optional
+
+# Agent Parameters
+maxConcurrent: 1
+maxHistory: 20
+thinking: high   # optional: off | low | high
+
+# System Prompt
+system: |
+  You are a [ROLE]. Your sole purpose is...
+
+  RULES:
+  1. Rule one
+  2. Rule two
+---
+```
+
+⚠️ Key rules for spawnable agents:
+- The `id` field **must match** the `agentId` used in `sessions_spawn` and the entry in `openclaw.json`
+- Do NOT put `skillFile` in `openclaw.json` — it breaks the config. The runtime auto-discovers `agent.md` by matching `id` to the skill directory name
+- `tags` must include `spawnable` for the agent to be listed as a spawn target
+- `description` in `agent.md` is what appears in available_skills and guides the PM when to use this agent
+
+**Registering in openclaw.json:**
+After creating `agent.md`, add a minimal entry to `agents.list` in `~/.openclaw/openclaw.json`:
+```json
+{
+  "id": "skill-name",
+  "model": { "primary": "github-copilot/claude-sonnet-4.6" },
+  "tools": { "allow": ["*"] },
+  "subagents": { "allowAgents": ["*"] }
+}
+```
+⚠️ Do NOT add `skillFile` to this entry. Only `id`, `model`, `tools`, `subagents`.
+
+---
+
+### Anatomy of a Standard Skill (Type 1)
+
+Every standard skill consists of a required SKILL.md file and optional bundled resources:
 
 ```
 skill-name/
@@ -303,15 +389,12 @@ Any example files and directories not needed for the skill should be deleted. Th
 
 ##### Frontmatter
 
-Write the YAML frontmatter with `name` and `description`:
+Write the YAML frontmatter with `name` and `description` **only**:
 
 - `name`: The skill name
-- `description`: This is the primary triggering mechanism for your skill, and helps Claude understand when to use the skill.
-  - Include both what the Skill does and specific triggers/contexts for when to use it.
-  - Include all "when to use" information here - Not in the body. The body is only loaded after triggering, so "When to Use This Skill" sections in the body are not helpful to Claude.
-  - Example description for a `docx` skill: "Comprehensive document creation, editing, and analysis with support for tracked changes, comments, formatting preservation, and text extraction. Use when Claude needs to work with professional documents (.docx files) for: (1) Creating new documents, (2) Modifying or editing content, (3) Working with tracked changes, (4) Adding comments, or any other document tasks"
+- `description`: The primary triggering mechanism. Include what it does AND when to use it.
 
-Do not include any other fields in YAML frontmatter.
+⚠️ **Only these two fields are valid in SKILL.md frontmatter.** Adding any other fields (`skillFile`, `model`, `id`, `tags`, etc.) will cause openclaw.json parsing errors. For spawnable subagents, use `agent.md` instead (see Skill Types above).
 
 ##### Body
 
