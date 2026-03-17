@@ -58,7 +58,7 @@ def get_user(request: Request):
     try: uid = signer.loads(token)
     except BadSignature: return None
     conn = get_conn(); cur = conn.cursor()
-    cur.execute("SELECT u.id,u.username,u.is_admin,u.api_key, COALESCE(json_agg(json_build_object('id',g.id,'name',g.name)) FILTER (WHERE g.id IS NOT NULL),'[]') AS groups FROM rag_users u LEFT JOIN rag_user_groups_new ug ON ug.user_id=u.id LEFT JOIN rag_groups g ON g.id=ug.group_id WHERE u.id=%s GROUP BY u.id", (uid,))
+    cur.execute("SELECT u.id,u.username,u.is_admin,u.api_key, COALESCE(json_agg(json_build_object('id',g.id,'name',g.name)) FILTER (WHERE g.id IS NOT NULL),'[]') AS groups FROM ringorag.rag_users u LEFT JOIN ringorag.rag_user_groups_new ug ON ug.user_id=u.id LEFT JOIN ringorag.rag_groups g ON g.id=ug.group_id WHERE u.id=%s GROUP BY u.id", (uid,))
     row = cur.fetchone(); conn.close()
     if not row: return None
     row = dict(row)
@@ -78,7 +78,7 @@ def allowed_project_ids(user):
     group_ids = [g['id'] for g in user['groups']]
     if not group_ids: return []
     conn = get_conn(); cur = conn.cursor()
-    cur.execute("SELECT DISTINCT project_id FROM rag_project_groups WHERE group_id=ANY(%s)", (group_ids,))
+    cur.execute("SELECT DISTINCT project_id FROM ringorag.rag_project_groups WHERE group_id=ANY(%s)", (group_ids,))
     rows = cur.fetchall(); conn.close()
     return [r['project_id'] for r in rows]
 
@@ -92,7 +92,7 @@ def sync_admin():
         pw = adm.get('password','admin')
         pw_hash = bcrypt.hashpw(pw.encode(), bcrypt.gensalt()).decode()
         conn = get_conn(); cur = conn.cursor()
-        cur.execute("INSERT INTO rag_users(username,password_hash,is_admin) VALUES(%s,%s,TRUE) ON CONFLICT(username) DO UPDATE SET is_admin=TRUE", (username, pw_hash))
+        cur.execute("INSERT INTO ringorag.rag_users(username,password_hash,is_admin) VALUES(%s,%s,TRUE) ON CONFLICT(username) DO UPDATE SET is_admin=TRUE", (username, pw_hash))
         conn.commit(); conn.close()
     except Exception as e:
         print("sync_admin error:", e)
@@ -1087,7 +1087,7 @@ def login_page():
 @app.post("/login")
 def login(username: str = Form(...), password: str = Form(...)):
     conn = get_conn(); cur = conn.cursor()
-    cur.execute("SELECT id, password_hash, is_admin FROM rag_users WHERE username=%s", (username,))
+    cur.execute("SELECT id, password_hash, is_admin FROM ringorag.rag_users WHERE username=%s", (username,))
     row = cur.fetchone(); conn.close()
     if not row:
         return HTMLResponse(LOGIN_HTML + "<script>alert('Invalid credentials')</script>", 401)
@@ -1115,20 +1115,20 @@ def api_tree(request: Request):
     if not user: return JSONResponse({"error": "unauthorized"}, 401)
     conn = get_conn(); cur = conn.cursor()
     if user["is_admin"]:
-        cur.execute("SELECT id, name FROM rag_groups ORDER BY name")
+        cur.execute("SELECT id, name FROM ringorag.rag_groups ORDER BY name")
     else:
         gids = [g["id"] for g in user["groups"]]
         if not gids: conn.close(); return JSONResponse([])
-        cur.execute("SELECT id, name FROM rag_groups WHERE id=ANY(%s) ORDER BY name", (gids,))
+        cur.execute("SELECT id, name FROM ringorag.rag_groups WHERE id=ANY(%s) ORDER BY name", (gids,))
     groups = [dict(r) for r in cur.fetchall()]
     result = []
     for g in groups:
         cur.execute("""SELECT DISTINCT p.id, p.name, p.description FROM ringorag.rag_projects p
-            LEFT JOIN rag_project_groups pg ON pg.project_id=p.id
+            LEFT JOIN ringorag.rag_project_groups pg ON pg.project_id=p.id
             WHERE pg.group_id=%s ORDER BY p.name""", (g["id"],))
         projects = []
         for p in cur.fetchall():
-            cur.execute("SELECT doc_id, filename, chunk_count, indexed, indexed_at FROM rag_documents WHERE project_id=%s ORDER BY indexed_at DESC", (p["id"],))
+            cur.execute("SELECT doc_id, filename, chunk_count, indexed, indexed_at FROM ringorag.rag_documents WHERE project_id=%s ORDER BY indexed_at DESC", (p["id"],))
             docs = [dict(d) for d in cur.fetchall()]
             projects.append({"id": p["id"], "name": p["name"], "description": p.get("description", ""), "documents": docs})
         g["projects"] = projects
@@ -1142,10 +1142,10 @@ def api_groups(request: Request):
     if not user: return JSONResponse({"error": "unauthorized"}, 401)
     conn = get_conn(); cur = conn.cursor()
     if user["is_admin"]:
-        cur.execute("SELECT g.id, g.name, COUNT(DISTINCT pg.project_id) as project_count FROM rag_groups g LEFT JOIN rag_project_groups pg ON pg.group_id=g.id GROUP BY g.id ORDER BY g.name")
+        cur.execute("SELECT g.id, g.name, COUNT(DISTINCT pg.project_id) as project_count FROM ringorag.rag_groups g LEFT JOIN ringorag.rag_project_groups pg ON pg.group_id=g.id GROUP BY g.id ORDER BY g.name")
     else:
         gids = [g["id"] for g in user["groups"]]
-        cur.execute("SELECT g.id, g.name, COUNT(DISTINCT pg.project_id) as project_count FROM rag_groups g LEFT JOIN rag_project_groups pg ON pg.group_id=g.id WHERE g.id=ANY(%s) GROUP BY g.id ORDER BY g.name", (gids or [0],))
+        cur.execute("SELECT g.id, g.name, COUNT(DISTINCT pg.project_id) as project_count FROM ringorag.rag_groups g LEFT JOIN ringorag.rag_project_groups pg ON pg.group_id=g.id WHERE g.id=ANY(%s) GROUP BY g.id ORDER BY g.name", (gids or [0],))
     groups = [dict(r) for r in cur.fetchall()]
     conn.close()
     return JSONResponse(serial({"groups": groups}))
@@ -1158,7 +1158,7 @@ async def create_group(request: Request):
     name = body.get("name", "").strip()
     if not name: return JSONResponse({"error": "name required"}, 400)
     conn = get_conn(); cur = conn.cursor()
-    cur.execute("INSERT INTO rag_groups(name) VALUES(%s) RETURNING id", (name,))
+    cur.execute("INSERT INTO ringorag.rag_groups(name) VALUES(%s) RETURNING id", (name,))
     gid = cur.fetchone()["id"]; conn.commit(); conn.close()
     return JSONResponse({"id": gid, "name": name})
 
@@ -1167,7 +1167,7 @@ def delete_group(gid: int, request: Request):
     user = get_user(request)
     if not user or not user["is_admin"]: return JSONResponse({"error": "forbidden"}, 403)
     conn = get_conn(); cur = conn.cursor()
-    cur.execute("DELETE FROM rag_groups WHERE id=%s", (gid,)); conn.commit(); conn.close()
+    cur.execute("DELETE FROM ringorag.rag_groups WHERE id=%s", (gid,)); conn.commit(); conn.close()
     return JSONResponse({"ok": True})
 
 @app.get("/api/projects")
@@ -1176,7 +1176,7 @@ def api_projects(request: Request, group_id: Optional[int] = None):
     if not user: return JSONResponse({"error": "unauthorized"}, 401)
     conn = get_conn(); cur = conn.cursor()
     if group_id:
-        cur.execute("SELECT p.id, p.name, p.description, p.created FROM ringorag.rag_projects p JOIN rag_project_groups pg ON pg.project_id=p.id WHERE pg.group_id=%s ORDER BY p.name", (group_id,))
+        cur.execute("SELECT p.id, p.name, p.description, p.created FROM ringorag.rag_projects p JOIN ringorag.rag_project_groups pg ON pg.project_id=p.id WHERE pg.group_id=%s ORDER BY p.name", (group_id,))
     else:
         cur.execute("SELECT id, name, description, created FROM ringorag.rag_projects ORDER BY name")
     projects = [dict(r) for r in cur.fetchall()]
@@ -1194,7 +1194,7 @@ async def create_project(request: Request):
     conn = get_conn(); cur = conn.cursor()
     cur.execute("INSERT INTO ringorag.rag_projects(name, description) VALUES(%s, %s) RETURNING id", (name, description))
     pid = cur.fetchone()["id"]
-    cur.execute("INSERT INTO rag_project_groups(project_id,group_id) VALUES(%s,%s) ON CONFLICT DO NOTHING", (pid, gid))
+    cur.execute("INSERT INTO ringorag.rag_project_groups(project_id,group_id) VALUES(%s,%s) ON CONFLICT DO NOTHING", (pid, gid))
     conn.commit(); conn.close()
     return JSONResponse({"id": pid, "name": name, "description": description})
 
@@ -1228,12 +1228,12 @@ def api_documents(request: Request, project_id: Optional[int] = None):
     if project_id:
         if pids is not None and project_id not in pids:
             conn.close(); return JSONResponse({"documents": []})
-        cur.execute("SELECT doc_id, filename, mime_type, file_size, chunk_count, indexed, indexed_at, created_at, project_id FROM rag_documents WHERE project_id=%s ORDER BY created_at DESC", (project_id,))
+        cur.execute("SELECT doc_id, filename, mime_type, file_size, chunk_count, indexed, indexed_at, created_at, project_id FROM ringorag.rag_documents WHERE project_id=%s ORDER BY created_at DESC", (project_id,))
     else:
         if pids is None:
-            cur.execute("SELECT doc_id, filename, mime_type, file_size, chunk_count, indexed, indexed_at, created_at, project_id FROM rag_documents ORDER BY created_at DESC")
+            cur.execute("SELECT doc_id, filename, mime_type, file_size, chunk_count, indexed, indexed_at, created_at, project_id FROM ringorag.rag_documents ORDER BY created_at DESC")
         else:
-            cur.execute("SELECT doc_id, filename, mime_type, file_size, chunk_count, indexed, indexed_at, created_at, project_id FROM rag_documents WHERE project_id=ANY(%s) ORDER BY created_at DESC", (pids or [0],))
+            cur.execute("SELECT doc_id, filename, mime_type, file_size, chunk_count, indexed, indexed_at, created_at, project_id FROM ringorag.rag_documents WHERE project_id=ANY(%s) ORDER BY created_at DESC", (pids or [0],))
     docs = [dict(r) for r in cur.fetchall()]
     conn.close()
     return JSONResponse(serial({"documents": docs}))
@@ -1279,7 +1279,7 @@ async def upload_file(request: Request, file: UploadFile = File(...), project_id
     conn = get_conn(); cur = conn.cursor()
     from datetime import datetime
     # V4: Include file_size and created_at
-    cur.execute("""INSERT INTO rag_documents(doc_id, filename, mime_type, stored_path, project_id, indexed_at, chunk_count, indexed, uploaded_by, file_size, created_at)
+    cur.execute("""INSERT INTO ringorag.rag_documents(doc_id, filename, mime_type, stored_path, project_id, indexed_at, chunk_count, indexed, uploaded_by, file_size, created_at)
         VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING doc_id, stored_path, file_size""",
         (uid, file.filename, file.content_type, fpath, project_id,
          datetime.utcnow() if indexed else None, chunk_count, indexed, user["id"], len(content), datetime.utcnow()))
@@ -1288,7 +1288,7 @@ async def upload_file(request: Request, file: UploadFile = File(...), project_id
     stored_path = row["stored_path"]
     file_size = row["file_size"]
     
-    # Store chunks in rag_chunks table with metadata
+    # Store chunks in ringorag.rag_chunks table with metadata
     for i, chunk in enumerate(chunks):
         chunk_id = str(uuid.uuid4())
         chunk_meta = {
@@ -1297,7 +1297,7 @@ async def upload_file(request: Request, file: UploadFile = File(...), project_id
             "doc_uuid": uid,
             "chunk_index": i
         }
-        cur.execute("""INSERT INTO rag_chunks(id, document_id, content, metadata)
+        cur.execute("""INSERT INTO ringorag.rag_chunks(id, document_id, content, metadata)
             VALUES(%s, %s, %s, %s)""",
             (chunk_id, doc_id, chunk, json.dumps(chunk_meta)))
     
@@ -1312,7 +1312,7 @@ def delete_document(doc_id: str, request: Request):
     if not user["is_admin"]:
         return JSONResponse({"error": "admin only"}, 403)
     conn = get_conn(); cur = conn.cursor()
-    cur.execute("SELECT stored_path, project_id FROM rag_documents WHERE doc_id=%s", (doc_id,))
+    cur.execute("SELECT stored_path, project_id FROM ringorag.rag_documents WHERE doc_id=%s", (doc_id,))
     row = cur.fetchone()
     if not row: conn.close(); return JSONResponse({"error": "not found"}, 404)
     # Delete from Haystack
@@ -1322,8 +1322,8 @@ def delete_document(doc_id: str, request: Request):
     try: os.remove(row["stored_path"])
     except: pass
     # V4: Delete chunks
-    cur.execute("DELETE FROM rag_chunks WHERE document_id=%s", (doc_id,))
-    cur.execute("DELETE FROM rag_documents WHERE doc_id=%s", (doc_id,)); conn.commit(); conn.close()
+    cur.execute("DELETE FROM ringorag.rag_chunks WHERE document_id=%s", (doc_id,))
+    cur.execute("DELETE FROM ringorag.rag_documents WHERE doc_id=%s", (doc_id,)); conn.commit(); conn.close()
     return JSONResponse({"ok": True, "message": "document deleted"})
 
 @app.post("/api/search")
@@ -1365,30 +1365,30 @@ def api_stats(request: Request):
     pids = allowed_project_ids(user)
     if pids is None:
         # Admin: all data
-        cur.execute("SELECT COUNT(*) as total_documents FROM rag_documents")
+        cur.execute("SELECT COUNT(*) as total_documents FROM ringorag.rag_documents")
         total_docs = cur.fetchone()["total_documents"]
-        cur.execute("SELECT COUNT(*) as total_chunks FROM rag_chunks")
+        cur.execute("SELECT COUNT(*) as total_chunks FROM ringorag.rag_chunks")
         total_chunks = cur.fetchone()["total_chunks"]
-        cur.execute("SELECT COUNT(*) as total_groups FROM rag_groups")
+        cur.execute("SELECT COUNT(*) as total_groups FROM ringorag.rag_groups")
         total_groups = cur.fetchone()["total_groups"]
         cur.execute("SELECT COUNT(*) as total_projects FROM ringorag.rag_projects")
         total_projects = cur.fetchone()["total_projects"]
-        cur.execute("SELECT COALESCE(SUM(file_size), 0) as disk_usage_bytes FROM rag_documents")
+        cur.execute("SELECT COALESCE(SUM(file_size), 0) as disk_usage_bytes FROM ringorag.rag_documents")
         disk_bytes = cur.fetchone()["disk_usage_bytes"] or 0
     else:
         # Non-admin: filtered by accessible projects
         if not pids:
             total_docs = total_chunks = total_groups = total_projects = disk_bytes = 0
         else:
-            cur.execute("SELECT COUNT(*) as total_documents FROM rag_documents WHERE project_id=ANY(%s)", (pids,))
+            cur.execute("SELECT COUNT(*) as total_documents FROM ringorag.rag_documents WHERE project_id=ANY(%s)", (pids,))
             total_docs = cur.fetchone()["total_documents"]
-            cur.execute("SELECT COUNT(*) as total_chunks FROM rag_chunks WHERE document_id IN (SELECT doc_id FROM rag_documents WHERE project_id=ANY(%s))", (pids,))
+            cur.execute("SELECT COUNT(*) as total_chunks FROM ringorag.rag_chunks WHERE document_id IN (SELECT doc_id FROM ringorag.rag_documents WHERE project_id=ANY(%s))", (pids,))
             total_chunks = cur.fetchone()["total_chunks"]
-            cur.execute("SELECT COUNT(DISTINCT pg.group_id) as total_groups FROM rag_project_groups pg WHERE pg.project_id=ANY(%s)", (pids,))
+            cur.execute("SELECT COUNT(DISTINCT pg.group_id) as total_groups FROM ringorag.rag_project_groups pg WHERE pg.project_id=ANY(%s)", (pids,))
             total_groups = cur.fetchone()["total_groups"]
-            cur.execute("SELECT COUNT(DISTINCT project_id) as total_projects FROM rag_documents WHERE project_id=ANY(%s)", (pids,))
+            cur.execute("SELECT COUNT(DISTINCT project_id) as total_projects FROM ringorag.rag_documents WHERE project_id=ANY(%s)", (pids,))
             total_projects = cur.fetchone()["total_projects"]
-            cur.execute("SELECT COALESCE(SUM(file_size), 0) as disk_usage_bytes FROM rag_documents WHERE project_id=ANY(%s)", (pids,))
+            cur.execute("SELECT COALESCE(SUM(file_size), 0) as disk_usage_bytes FROM ringorag.rag_documents WHERE project_id=ANY(%s)", (pids,))
             disk_bytes = cur.fetchone()["disk_usage_bytes"] or 0
     conn.close()
     disk_usage_mb = round(disk_bytes / (1024 * 1024), 2)
@@ -1414,21 +1414,21 @@ async def move_document(doc_id: str, request: Request):
     except:
         return JSONResponse({"error": "invalid body"}, 400)
     conn = get_conn(); cur = conn.cursor()
-    cur.execute("SELECT doc_id, filename, project_id, uploaded_by FROM rag_documents WHERE doc_id=%s", (doc_id,))
+    cur.execute("SELECT doc_id, filename, project_id, uploaded_by FROM ringorag.rag_documents WHERE doc_id=%s", (doc_id,))
     doc = cur.fetchone()
     if not doc: conn.close(); return JSONResponse({"error": "document not found"}, 404)
     doc = dict(doc)
     if not user["is_admin"] and doc["uploaded_by"] != user["id"]: conn.close(); return JSONResponse({"error": "forbidden"}, 403)
     cur.execute("SELECT id FROM ringorag.rag_projects WHERE id=%s", (new_project_id,))
     if not cur.fetchone(): conn.close(); return JSONResponse({"error": "target project not found"}, 404)
-    cur.execute("SELECT group_id FROM rag_project_groups WHERE project_id=%s LIMIT 1", (new_project_id,))
+    cur.execute("SELECT group_id FROM ringorag.rag_project_groups WHERE project_id=%s LIMIT 1", (new_project_id,))
     group_row = cur.fetchone()
     new_group_id = group_row["group_id"] if group_row else None
-    cur.execute("UPDATE rag_documents SET project_id=%s WHERE doc_id=%s", (new_project_id, doc_id))
+    cur.execute("UPDATE ringorag.rag_documents SET project_id=%s WHERE doc_id=%s", (new_project_id, doc_id))
     if new_group_id:
-        cur.execute("UPDATE rag_chunks SET metadata = jsonb_set(metadata, '{project_id}', %s) WHERE document_id=%s", (json.dumps(new_project_id), doc_id))
+        cur.execute("UPDATE ringorag.rag_chunks SET metadata = jsonb_set(metadata, '{project_id}', %s) WHERE document_id=%s", (json.dumps(new_project_id), doc_id))
     conn.commit()
-    cur.execute("SELECT doc_id, filename, mime_type, file_size, project_id, indexed, haystack_index_id, uploaded_by, created_at FROM rag_documents WHERE doc_id=%s", (doc_id,))
+    cur.execute("SELECT doc_id, filename, mime_type, file_size, project_id, indexed, haystack_index_id, uploaded_by, created_at FROM ringorag.rag_documents WHERE doc_id=%s", (doc_id,))
     updated = dict(cur.fetchone())
     conn.close()
     return JSONResponse(serial({"message": "document moved", "document": updated}))
@@ -1450,7 +1450,7 @@ async def copy_document(doc_id: str, request: Request):
     # Fetch source document
     cur.execute("""SELECT doc_id, filename, mime_type, stored_path, file_size, haystack_index_id, indexed, 
                    chunk_count, uploaded_by, created_at, indexed_at, project_id
-                   FROM rag_documents WHERE doc_id=%s""", (doc_id,))
+                   FROM ringorag.rag_documents WHERE doc_id=%s""", (doc_id,))
     src_doc = cur.fetchone()
     if not src_doc: conn.close(); return JSONResponse({"error": "document not found"}, 404)
     src_doc = dict(src_doc)
@@ -1465,7 +1465,7 @@ async def copy_document(doc_id: str, request: Request):
     
     # Create copy with new doc_id
     new_doc_id = str(uuid.uuid4())
-    cur.execute("""INSERT INTO rag_documents(doc_id, filename, mime_type, stored_path, project_id, file_size, 
+    cur.execute("""INSERT INTO ringorag.rag_documents(doc_id, filename, mime_type, stored_path, project_id, file_size, 
                    haystack_index_id, indexed, chunk_count, uploaded_by, created_at, indexed_at)
                    VALUES(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                    RETURNING doc_id""",
@@ -1473,13 +1473,13 @@ async def copy_document(doc_id: str, request: Request):
          src_doc["file_size"], src_doc["haystack_index_id"], src_doc["indexed"], src_doc["chunk_count"],
          src_doc["uploaded_by"], src_doc["created_at"], src_doc["indexed_at"]))
     
-    # Copy rag_chunks for the new document
-    cur.execute("SELECT id, content, embedding, metadata FROM rag_chunks WHERE document_id=%s", (doc_id,))
+    # Copy ringorag.rag_chunks for the new document
+    cur.execute("SELECT id, content, embedding, metadata FROM ringorag.rag_chunks WHERE document_id=%s", (doc_id,))
     chunks = cur.fetchall()
     for chunk in chunks:
         chunk = dict(chunk)
         new_chunk_id = str(uuid.uuid4())
-        cur.execute("""INSERT INTO rag_chunks(id, document_id, content, embedding, metadata)
+        cur.execute("""INSERT INTO ringorag.rag_chunks(id, document_id, content, embedding, metadata)
                       VALUES(%s, %s, %s, %s, %s)""",
             (new_chunk_id, new_doc_id, chunk["content"], chunk["embedding"], chunk["metadata"]))
     
@@ -1487,7 +1487,7 @@ async def copy_document(doc_id: str, request: Request):
     
     # Fetch and return the new document
     cur.execute("""SELECT doc_id, filename, mime_type, file_size, project_id, indexed, 
-                  haystack_index_id, uploaded_by, created_at FROM rag_documents WHERE doc_id=%s""", (new_doc_id,))
+                  haystack_index_id, uploaded_by, created_at FROM ringorag.rag_documents WHERE doc_id=%s""", (new_doc_id,))
     new_doc = dict(cur.fetchone())
     conn.close()
     
@@ -1499,7 +1499,7 @@ def get_document_content(doc_id: str, request: Request):
     user = get_user(request)
     if not user: return JSONResponse({"error": "unauthorized"}, 401)
     conn = get_conn(); cur = conn.cursor()
-    cur.execute("SELECT doc_id, filename, mime_type, stored_path, project_id FROM rag_documents WHERE doc_id=%s", (doc_id,))
+    cur.execute("SELECT doc_id, filename, mime_type, stored_path, project_id FROM ringorag.rag_documents WHERE doc_id=%s", (doc_id,))
     doc = cur.fetchone()
     if not doc: conn.close(); return JSONResponse({"error": "document not found"}, 404)
     doc = dict(doc)
@@ -1518,8 +1518,8 @@ def get_document(doc_id: str, request: Request):
     cur.execute("""SELECT d.doc_id, d.filename, d.mime_type, d.file_size, d.project_id,
         d.indexed, d.haystack_index_id, d.uploaded_by, d.created_at,
         COUNT(c.id) as chunk_count
-        FROM rag_documents d
-        LEFT JOIN rag_chunks c ON c.document_id = d.doc_id
+        FROM ringorag.rag_documents d
+        LEFT JOIN ringorag.rag_chunks c ON c.document_id = d.doc_id
         WHERE d.doc_id = %s
         GROUP BY d.doc_id""", (doc_id,))
     doc = cur.fetchone()
@@ -1528,7 +1528,7 @@ def get_document(doc_id: str, request: Request):
     pids = allowed_project_ids(user)
     if pids is not None and doc["project_id"] not in pids: conn.close(); return JSONResponse({"error": "forbidden"}, 403)
     if doc["uploaded_by"]:
-        cur.execute("SELECT username FROM rag_users WHERE id=%s", (doc["uploaded_by"],))
+        cur.execute("SELECT username FROM ringorag.rag_users WHERE id=%s", (doc["uploaded_by"],))
         uploader = cur.fetchone()
         if uploader: doc["uploaded_by_username"] = uploader["username"]
     conn.close()
@@ -1541,9 +1541,9 @@ def admin_users(request: Request):
     conn = get_conn(); cur = conn.cursor()
     cur.execute("""SELECT u.id, u.username, u.is_admin, u.api_key, u.created,
         COALESCE(json_agg(json_build_object('id',g.id,'name',g.name)) FILTER (WHERE g.id IS NOT NULL), '[]') AS groups
-        FROM rag_users u
-        LEFT JOIN rag_user_groups_new ug ON ug.user_id=u.id
-        LEFT JOIN rag_groups g ON g.id=ug.group_id
+        FROM ringorag.rag_users u
+        LEFT JOIN ringorag.rag_user_groups_new ug ON ug.user_id=u.id
+        LEFT JOIN ringorag.rag_groups g ON g.id=ug.group_id
         GROUP BY u.id ORDER BY u.id""")
     users = []
     for row in cur.fetchall():
@@ -1563,10 +1563,10 @@ async def create_user(request: Request):
     if not username or not pw: return JSONResponse({"error": "username and password required"}, 400)
     pw_hash = bcrypt.hashpw(pw.encode(), bcrypt.gensalt()).decode()
     conn = get_conn(); cur = conn.cursor()
-    cur.execute("INSERT INTO rag_users(username,password_hash,is_admin) VALUES(%s,%s,%s) RETURNING id", (username, pw_hash, is_admin))
+    cur.execute("INSERT INTO ringorag.rag_users(username,password_hash,is_admin) VALUES(%s,%s,%s) RETURNING id", (username, pw_hash, is_admin))
     uid = cur.fetchone()["id"]
     for gid in group_ids:
-        cur.execute("INSERT INTO rag_user_groups_new(user_id,group_id) VALUES(%s,%s) ON CONFLICT DO NOTHING", (uid, gid))
+        cur.execute("INSERT INTO ringorag.rag_user_groups_new(user_id,group_id) VALUES(%s,%s) ON CONFLICT DO NOTHING", (uid, gid))
     conn.commit(); conn.close()
     return JSONResponse({"id": uid, "username": username})
 
@@ -1575,7 +1575,7 @@ def delete_user(uid: int, request: Request):
     user = get_user(request)
     if not user or not user["is_admin"]: return JSONResponse({"error": "forbidden"}, 403)
     conn = get_conn(); cur = conn.cursor()
-    cur.execute("DELETE FROM rag_users WHERE id=%s AND id!=%s", (uid, user["id"])); conn.commit(); conn.close()
+    cur.execute("DELETE FROM ringorag.rag_users WHERE id=%s AND id!=%s", (uid, user["id"])); conn.commit(); conn.close()
     return JSONResponse({"ok": True})
 
 @app.post("/api/admin/users/{uid}/groups")
@@ -1586,9 +1586,9 @@ async def assign_user_groups(uid: int, request: Request):
     add = body.get("add", []); remove = body.get("remove", [])
     conn = get_conn(); cur = conn.cursor()
     for gid in add:
-        cur.execute("INSERT INTO rag_user_groups_new(user_id,group_id,assigned_by) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING", (uid, gid, user["id"]))
+        cur.execute("INSERT INTO ringorag.rag_user_groups_new(user_id,group_id,assigned_by) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING", (uid, gid, user["id"]))
     for gid in remove:
-        cur.execute("DELETE FROM rag_user_groups_new WHERE user_id=%s AND group_id=%s", (uid, gid))
+        cur.execute("DELETE FROM ringorag.rag_user_groups_new WHERE user_id=%s AND group_id=%s", (uid, gid))
     conn.commit(); conn.close()
     return JSONResponse({"ok": True})
 
@@ -1605,7 +1605,7 @@ def regenerate_api_key(uid: int, request: Request):
     
     conn = get_conn(); cur = conn.cursor()
     try:
-        cur.execute("UPDATE rag_users SET api_key=%s WHERE id=%s", (new_key, uid))
+        cur.execute("UPDATE ringorag.rag_users SET api_key=%s WHERE id=%s", (new_key, uid))
         conn.commit()
     except Exception as e:
         conn.rollback()
@@ -1631,7 +1631,7 @@ async def set_api_key(uid: int, request: Request):
     
     conn = get_conn(); cur = conn.cursor()
     try:
-        cur.execute("UPDATE rag_users SET api_key=%s WHERE id=%s", (api_key, uid))
+        cur.execute("UPDATE ringorag.rag_users SET api_key=%s WHERE id=%s", (api_key, uid))
         conn.commit()
     except psycopg2.IntegrityError:
         conn.rollback()

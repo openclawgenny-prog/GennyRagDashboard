@@ -12,23 +12,23 @@ CREATE SCHEMA IF NOT EXISTS ringorag;
 -- ============================================================
 -- PROJECT REGISTRY (owned by RAG Dashboard)
 -- ============================================================
--- Projects are defined in public.rag_projects (managed via RAG Dashboard UI).
+-- Projects are defined in ringorag.rag_projects (managed via RAG Dashboard UI).
 -- Ringorag reads projects from there — never creates or deletes them.
 -- We extend it with description_embedding for classification.
 
--- Extend public.rag_projects with embedding column (idempotent)
-ALTER TABLE public.rag_projects ADD COLUMN IF NOT EXISTS description_embedding vector(384);
+-- Extend ringorag.rag_projects with embedding column (idempotent)
+ALTER TABLE ringorag.rag_projects ADD COLUMN IF NOT EXISTS description_embedding vector(384);
 
 -- doc_count is intentionally NOT stored — derive it at query time:
 -- SELECT p.id, p.name,
 --   (SELECT COUNT(*) FROM ringorag.source_files sf WHERE sf.project_id = p.id) AS file_count,
 --   (SELECT COUNT(*) FROM ringorag.tasks t WHERE t.project_id = p.id) AS task_count,
 --   (SELECT COUNT(*) FROM ringorag.events e WHERE e.project_id = p.id) AS event_count
--- FROM public.rag_projects p;
+-- FROM ringorag.rag_projects p;
 
 -- Vector index for cosine similarity classification
 CREATE INDEX IF NOT EXISTS idx_rag_projects_embedding
-  ON public.rag_projects USING ivfflat (description_embedding vector_cosine_ops) WITH (lists = 10);
+  ON ringorag.rag_projects USING ivfflat (description_embedding vector_cosine_ops) WITH (lists = 10);
 
 -- ============================================================
 -- STAKEHOLDERS (Ringorag-owned)
@@ -59,7 +59,7 @@ CREATE INDEX IF NOT EXISTS idx_stakeholders_embedding ON ringorag.stakeholders
 -- ============================================================
 CREATE TABLE IF NOT EXISTS ringorag.stakeholder_projects (
   stakeholder_id INTEGER NOT NULL REFERENCES ringorag.stakeholders(id) ON DELETE CASCADE,
-  project_id     INTEGER NOT NULL REFERENCES public.rag_projects(id) ON DELETE CASCADE,
+  project_id     INTEGER NOT NULL REFERENCES ringorag.rag_projects(id) ON DELETE CASCADE,
   relationship   VARCHAR(100),              -- e.g. "owner", "client", "contributor"
   PRIMARY KEY (stakeholder_id, project_id)
 );
@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS ringorag.pending_classification (
   top_candidates JSONB,                     -- [{project_id, name, similarity_score}, ...]
   agent_question TEXT,                      -- the question Ringorag asked the user
   user_explanation TEXT,                    -- user's reply explaining the right project
-  resolved_project_id INTEGER REFERENCES public.rag_projects(id),
+  resolved_project_id INTEGER REFERENCES ringorag.rag_projects(id),
   status VARCHAR(50) DEFAULT 'pending',     -- pending, resolved, dismissed
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   resolved_at TIMESTAMP
@@ -93,7 +93,7 @@ CREATE INDEX IF NOT EXISTS idx_pending_status ON ringorag.pending_classification
 -- ============================================================
 CREATE TABLE IF NOT EXISTS ringorag.tasks (
   id SERIAL PRIMARY KEY,
-  project_id INTEGER NOT NULL REFERENCES public.rag_projects(id) ON DELETE CASCADE,
+  project_id INTEGER NOT NULL REFERENCES ringorag.rag_projects(id) ON DELETE CASCADE,
   title VARCHAR(255) NOT NULL,
   owner_id INTEGER REFERENCES ringorag.stakeholders(id) ON DELETE SET NULL,  -- FK to stakeholders; NULL if unassigned
   deadline TIMESTAMP,
@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS ringorag.tasks (
 -- ============================================================
 CREATE TABLE IF NOT EXISTS ringorag.events (
   id SERIAL PRIMARY KEY,
-  project_id INTEGER NOT NULL REFERENCES public.rag_projects(id) ON DELETE CASCADE,
+  project_id INTEGER NOT NULL REFERENCES ringorag.rag_projects(id) ON DELETE CASCADE,
   title VARCHAR(255) NOT NULL,
   description TEXT,
   date DATE NOT NULL,
@@ -154,7 +154,7 @@ CREATE INDEX IF NOT EXISTS idx_source_files_status ON ringorag.source_files(inge
 -- ============================================================
 CREATE TABLE IF NOT EXISTS ringorag.source_file_projects (
   source_file_id INTEGER NOT NULL REFERENCES ringorag.source_files(id) ON DELETE CASCADE,
-  project_id     INTEGER NOT NULL REFERENCES public.rag_projects(id) ON DELETE CASCADE,
+  project_id     INTEGER NOT NULL REFERENCES ringorag.rag_projects(id) ON DELETE CASCADE,
   added_at       TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   added_by       VARCHAR(255) NOT NULL DEFAULT 'unknown',  -- person name, @telegram_nick, or 'unknown'
   PRIMARY KEY (source_file_id, project_id)
@@ -298,3 +298,128 @@ DROP TRIGGER IF EXISTS trg_tasks_updated_at ON ringorag.tasks;
 CREATE TRIGGER trg_tasks_updated_at
   BEFORE UPDATE ON ringorag.tasks
   FOR EACH ROW EXECUTE FUNCTION ringorag.set_updated_at();
+
+-- ============================================================
+-- RAG DASHBOARD TABLES (migrated from public schema 2026-03-17)
+-- All previously public.rag_* and public.haystack_* tables now
+-- live here in ringorag schema.
+-- ============================================================
+
+-- Groups (access control)
+CREATE TABLE IF NOT EXISTS ringorag.rag_groups (
+  id      SERIAL PRIMARY KEY,
+  name    TEXT NOT NULL,
+  created TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT rag_groups_name_key UNIQUE (name)
+);
+
+-- Users
+CREATE TABLE IF NOT EXISTS ringorag.rag_users (
+  id            SERIAL PRIMARY KEY,
+  username      TEXT NOT NULL,
+  password_hash TEXT,
+  is_admin      BOOLEAN NOT NULL DEFAULT false,
+  created       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_seen     TIMESTAMPTZ,
+  display_name  TEXT,
+  api_key       VARCHAR(64),
+  CONSTRAINT rag_users_username_key UNIQUE (username),
+  CONSTRAINT rag_users_api_key_key  UNIQUE (api_key)
+);
+
+-- User <-> Group mapping (legacy)
+CREATE TABLE IF NOT EXISTS ringorag.rag_user_groups (
+  user_id  INTEGER NOT NULL REFERENCES ringorag.rag_users(id)  ON DELETE CASCADE,
+  group_id INTEGER NOT NULL REFERENCES ringorag.rag_groups(id) ON DELETE CASCADE,
+  PRIMARY KEY (user_id, group_id)
+);
+
+-- User <-> Group mapping (current)
+CREATE TABLE IF NOT EXISTS ringorag.rag_user_groups_new (
+  id          SERIAL PRIMARY KEY,
+  user_id     INTEGER NOT NULL REFERENCES ringorag.rag_users(id)  ON DELETE CASCADE,
+  group_id    INTEGER NOT NULL REFERENCES ringorag.rag_groups(id) ON DELETE CASCADE,
+  assigned_by INTEGER REFERENCES ringorag.rag_users(id),
+  created     TIMESTAMPTZ DEFAULT now(),
+  CONSTRAINT rag_user_groups_new_user_id_group_id_key UNIQUE (user_id, group_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_rag_user_groups_new_user  ON ringorag.rag_user_groups_new(user_id);
+CREATE INDEX IF NOT EXISTS idx_rag_user_groups_new_group ON ringorag.rag_user_groups_new(group_id);
+
+-- Project <-> Group mapping
+CREATE TABLE IF NOT EXISTS ringorag.rag_project_groups (
+  project_id INTEGER NOT NULL REFERENCES ringorag.rag_projects(id) ON DELETE CASCADE,
+  group_id   INTEGER NOT NULL REFERENCES ringorag.rag_groups(id)   ON DELETE CASCADE,
+  PRIMARY KEY (project_id, group_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_rag_project_groups_group ON ringorag.rag_project_groups(group_id);
+
+-- Documents
+CREATE TABLE IF NOT EXISTS ringorag.rag_documents (
+  doc_id             UUID        NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+  filename           TEXT        NOT NULL,
+  mime_type          TEXT,
+  stored_path        TEXT        NOT NULL,
+  project_id         INTEGER     REFERENCES ringorag.rag_projects(id) ON DELETE CASCADE,
+  indexed_at         TIMESTAMPTZ DEFAULT now(),
+  chunk_count        INTEGER     DEFAULT 0,
+  indexed            BOOLEAN     NOT NULL DEFAULT false,
+  haystack_index_id  TEXT,
+  haystack_doc_count INTEGER     DEFAULT 0,
+  uploaded_by        INTEGER     REFERENCES ringorag.rag_users(id),
+  checksum           TEXT,
+  file_size          INTEGER     DEFAULT 0,
+  created_at         TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_rag_documents_indexed ON ringorag.rag_documents(indexed);
+
+-- Chunks (UUID id, content TEXT, embedding vector(768))
+CREATE TABLE IF NOT EXISTS ringorag.rag_chunks (
+  id          UUID        NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+  document_id UUID        NOT NULL REFERENCES ringorag.rag_documents(doc_id) ON DELETE CASCADE,
+  chunk_index INTEGER     NOT NULL DEFAULT 0,
+  content     TEXT,
+  embedding   vector(768),
+  metadata    JSONB       DEFAULT '{}'::jsonb,
+  created     TIMESTAMPTZ DEFAULT now(),
+  CONSTRAINT rag_chunks_document_id_chunk_index_key UNIQUE (document_id, chunk_index)
+);
+
+CREATE INDEX IF NOT EXISTS idx_rag_chunks_doc_idx     ON ringorag.rag_chunks(document_id, chunk_index);
+CREATE INDEX IF NOT EXISTS idx_rag_chunks_document_id ON ringorag.rag_chunks(document_id);
+CREATE INDEX IF NOT EXISTS idx_rag_chunks_embedding
+  ON ringorag.rag_chunks USING hnsw (embedding vector_cosine_ops);
+
+-- Haystack vector store
+CREATE TABLE IF NOT EXISTS ringorag.haystack_docs (
+  id             VARCHAR(128) NOT NULL PRIMARY KEY,
+  content        TEXT,
+  blob_data      BYTEA,
+  blob_meta      JSONB,
+  blob_mime_type VARCHAR(255),
+  meta           JSONB,
+  embedding      vector(768)
+);
+
+CREATE INDEX IF NOT EXISTS ringorag_haystack_docs_embedding_idx
+  ON ringorag.haystack_docs USING hnsw (embedding vector_cosine_ops);
+CREATE INDEX IF NOT EXISTS ringorag_haystack_keyword_index
+  ON ringorag.haystack_docs USING gin (to_tsvector('english', content));
+
+-- Haystack user <-> project access control
+CREATE TABLE IF NOT EXISTS ringorag.haystack_user_projects (
+  user_id    INTEGER NOT NULL,
+  project_id INTEGER NOT NULL,
+  PRIMARY KEY (user_id, project_id)
+);
+
+-- Roles (for RBAC on RAG Dashboard)
+CREATE TABLE IF NOT EXISTS ringorag.roles (
+  id          SERIAL PRIMARY KEY,
+  name        VARCHAR(100) NOT NULL UNIQUE,
+  description TEXT,
+  created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);

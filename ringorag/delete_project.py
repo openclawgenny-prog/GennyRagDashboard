@@ -98,7 +98,7 @@ def main():
             cur.execute("SELECT COUNT(*) FROM ringorag.events WHERE project_id = %s", (project_id,))
             counts["events"] = cur.fetchone()[0]
 
-            cur.execute("SELECT COUNT(*) FROM public.rag_documents WHERE project_id = %s", (project_id,))
+            cur.execute("SELECT COUNT(*) FROM ringorag.rag_documents WHERE project_id = %s", (project_id,))
             counts["rag_documents"] = cur.fetchone()[0]
 
             cur.execute(
@@ -130,10 +130,10 @@ def main():
 
             cur.execute(
                 """
-                SELECT COUNT(*) FROM public.haystack_user_projects
+                SELECT COUNT(*) FROM ringorag.haystack_user_projects
                 WHERE project_id = %s
                   AND user_id NOT IN (
-                    SELECT user_id FROM public.haystack_user_projects WHERE project_id = %s
+                    SELECT user_id FROM ringorag.haystack_user_projects WHERE project_id = %s
                   )
                 """,
                 (project_id, tbc_id)
@@ -168,7 +168,7 @@ def main():
         moved["events"] = cur.rowcount
 
         # Re-home rag_documents
-        cur.execute("UPDATE public.rag_documents SET project_id = %s WHERE project_id = %s", (tbc_id, project_id))
+        cur.execute("UPDATE ringorag.rag_documents SET project_id = %s WHERE project_id = %s", (tbc_id, project_id))
         moved["rag_documents"] = cur.rowcount
 
         # Re-home source_file_projects (skip duplicates — file may already be linked to ToBeClassified)
@@ -194,16 +194,16 @@ def main():
         # Re-home haystack_user_projects (skip duplicates)
         cur.execute(
             """
-            UPDATE public.haystack_user_projects SET project_id = %s
+            UPDATE ringorag.haystack_user_projects SET project_id = %s
             WHERE project_id = %s
               AND (user_id) NOT IN (
-                SELECT user_id FROM public.haystack_user_projects WHERE project_id = %s
+                SELECT user_id FROM ringorag.haystack_user_projects WHERE project_id = %s
               )
             """,
             (tbc_id, project_id, tbc_id)
         )
         moved["haystack_user_projects"] = cur.rowcount
-        cur.execute("DELETE FROM public.haystack_user_projects WHERE project_id = %s", (project_id,))
+        cur.execute("DELETE FROM ringorag.haystack_user_projects WHERE project_id = %s", (project_id,))
 
         # NULL out resolved_project_id in pending_classification (don't re-point, mark as unresolved)
         cur.execute(
