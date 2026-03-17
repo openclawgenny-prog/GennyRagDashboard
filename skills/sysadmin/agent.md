@@ -5,8 +5,8 @@ tags: [spawnable, sysadmin, linux, devops, server]
 
 # Model Configuration
 model:
-  primary: github-copilot/gpt-4o
-  fallback: github-copilot/gemini-2.5-pro
+  primary: github-copilot/claude-haiku-4.5
+  fallback: github-copilot/gpt-4o
 
 # Agent Parameters
 maxConcurrent: 1

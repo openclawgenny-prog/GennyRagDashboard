@@ -1,57 +1,124 @@
 ---
 name: docker-orchestrator
-description: Build Docker images from Project/DockerImages/, push them to GitHub Container Registry (GHCR), and deploy to a Portainer-managed endpoint. Use when you need to: (1) build one or many images found under Project/DockerImages/, (2) publish images to ghcr.io/<owner>/<repo>/<image>:<tag>, and (3) create or update a Portainer stack that uses those images.
+description: Build Docker images locally and deploy to Portainer as a managed stack. Also supports pushing to GHCR and deploying from there. Use when you need to: (1) build images from local Dockerfiles, (2) deploy as a Portainer stack, (3) optionally push to GHCR first.
 ---
 
 # docker-orchestrator
 
-This skill automates a common developer flow: build Docker images from a repository subfolder, push them to GHCR, and deploy or update a stack in Portainer.
+This skill automates building Docker images and deploying them to Portainer.
 
-Included resources
-- scripts/build_and_push.sh — Build and push images found under Project/DockerImages/
-- scripts/deploy_portainer.sh — Create or update a Portainer stack (Docker Compose string) that references the pushed images
+---
 
-Default Portainer API URL: http://localhost:9000 (overridable at runtime)
+## ✅ PREFERRED: Local Build → Portainer Deploy (no registry needed)
 
-When to use this skill
-- You have one or more image folders under Project/DockerImages/, each containing a Dockerfile and (optionally) a context
-- You want images published to GitHub Container Registry (ghcr.io) under a GitHub owner/repo namespace
-- You want Portainer to run or update a stack that uses those images
+This is the simplest approach when Portainer runs on the same host as the Docker daemon.
 
-Security and secrets
-- Credentials are required but never stored in this skill. Provide them via environment variables, your CI secrets, or the OpenClaw credential registry (preferred):
-  - GHCR_USER (GitHub username or ghcr user)
-  - GHCR_PAT (GitHub Personal Access Token with write:packages and read:packages; use GITHUB_TOKEN in GitHub Actions)
-  - GITHUB_OWNER (owner or org for the GHCR namespace)
-  - GITHUB_REPO (repository name used in image namespace)
-  - PORTAINER_URL (e.g. https://portainer.example.com)
-  - PORTAINER_TOKEN (Portainer API JWT token)
-  - PORTAINER_ENDPOINT_ID (numeric endpoint id in Portainer)
+### Why it works
+Portainer shares the host Docker daemon. Images built locally are immediately available to Portainer stacks — no push to any registry needed.
 
-Credential sources and autodetect
-- This skill supports multiple credential sources and follows a clear precedence:
-  1) Explicit env vars (GHCR_PAT, GHCR_USER, etc.)
-  2) --use-credential NAME (fetch from OpenClaw credential registry via get-credential)
-  3) --registry-file PATH (explicit registry/config file like ~/.docker/config.json)
-  4) --auto-detect (opt-in: try common get-credential names then ~/.docker/config.json)
+### Constraints
+- User `andrei` is NOT in the docker group — use **`elevated: true`** in exec calls for all `docker` commands
+- Never use `docker` CLI without elevated exec
+- Never use Docker socket directly — use Portainer API for all container/stack management operations
 
-Usage patterns
-1. Build & push all images (recommended for local testing):
-   ./scripts/build_and_push.sh --all --tag v1.0.0
+### Step 1: Build images (elevated exec required)
+```bash
+# Build backend
+docker build -t my-service-backend:latest /path/to/backend
 
-2. Build & push a single image:
-   ./scripts/build_and_push.sh --path Project/DockerImages/my-service --tag v1.0.0
+# Build frontend
+docker build -t my-service-frontend:latest /path/to/frontend
+```
 
-3. Deploy/update a Portainer stack using a local docker-compose.yml (the script will upload the compose content and create/update the named stack):
-   ./scripts/deploy_portainer.sh --stack-name my-stack --compose-file ./deploy/docker-compose.yml
+### Step 2: Prepare docker-compose.yml (image refs, no build contexts)
+```yaml
+version: '3.8'
+services:
+  backend:
+    image: my-service-backend:latest   # local image, no build:
+    ports:
+      - "4000:4000"
+    ...
+  frontend:
+    image: my-service-frontend:latest  # local image, no build:
+    ports:
+      - "3000:80"
+    ...
+```
 
-Notes and limitations
-- This skill assumes Docker Buildx is available for multi-platform builds and that docker CLI is logged out/in for GHCR as shown in scripts.
-- For CI, pass GHCR credentials via environment variables or GitHub Actions secrets (GITHUB_TOKEN can be used for GHCR in the same repo when permissions allow).
-- Portainer API versions differ slightly between releases; the provided deploy script uses the common stack create/update endpoints (method=string). If your Portainer is heavily customized, adjust the script accordingly.
+**Key:** Remove all `build:` sections. Portainer cannot resolve local filesystem paths in `build:` contexts.
 
-If you want, I can:
-- Run the scripts locally (I will ask for credentials and confirmation first)
-- Adapt the scripts into GitHub Actions workflow files
-- Validate a sample Project/DockerImages/ layout and produce a dry-run report
-- Add auto-detect support (the build script now supports --use-credential and --auto-detect to find GHCR credentials from the OpenClaw registry or ~/.docker/config.json)
+### Step 3: Deploy stack via Portainer API
+```bash
+COMPOSE_CONTENT=$(cat docker-compose.yml)
+
+curl -s -X POST "http://127.0.0.1:9000/api/stacks/create/standalone/string" \
+  -H "X-API-Key: ptr_KIihZqMjydnFofN4j/ypFBa8di1xT9JnXiL4gkQy0R4=" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"name\": \"my-stack\",
+    \"stackFileContent\": $(echo "$COMPOSE_CONTENT" | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read()))'),
+    \"endpointId\": 3
+  }"
+```
+
+### Step 4: Update existing stack (redeploy)
+```bash
+# Get stack ID first
+STACK_ID=$(curl -s "http://127.0.0.1:9000/api/stacks" \
+  -H "X-API-Key: ptr_KIihZqMjydnFofN4j/ypFBa8di1xT9JnXiL4gkQy0R4=" | \
+  python3 -c "import sys,json; [print(s['Id']) for s in json.load(sys.stdin) if s['Name']=='my-stack']")
+
+# Update
+curl -s -X PUT "http://127.0.0.1:9000/api/stacks/${STACK_ID}?endpointId=3" \
+  -H "X-API-Key: ptr_KIihZqMjydnFofN4j/ypFBa8di1xT9JnXiL4gkQy0R4=" \
+  -H "Content-Type: application/json" \
+  -d "{\"stackFileContent\": $(cat docker-compose.yml | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read()))'), \"prune\": true}"
+```
+
+### Step 5: Verify containers healthy
+```bash
+curl -s "http://127.0.0.1:9000/api/endpoints/3/docker/containers/json" \
+  -H "X-API-Key: ptr_KIihZqMjydnFofN4j/ypFBa8di1xT9JnXiL4gkQy0R4=" | \
+  python3 -c "
+import sys,json
+for c in json.load(sys.stdin):
+    name = ' '.join(c.get('Names',[]))
+    print(name, '|', c['State'], '|', c['Status'])
+"
+```
+
+### Known gotchas
+- **nginx healthcheck**: `wget -qO- http://localhost:80` may fail on Alpine nginx (IPv6 bind issue). Use `wget -qO- http://127.0.0.1:80` instead.
+- **DB init.sql**: If your compose mounts `./backend/db/init.sql`, the path is relative to where Portainer resolves it — may fail. Embed SQL in image or use an absolute host path.
+- **Stop local processes** before deploying: check `ss -tlnp | grep ':4000\|:3000'` and kill any local node/serve processes using those ports first.
+- **Portainer stack create endpoint**: use `/api/stacks/create/standalone/string` (not `/api/stacks?method=string` — that returns 405 on this version).
+
+---
+
+## Alternative: Build → Push to GHCR → Deploy
+
+Use this when you need images available across multiple hosts or want CI/CD pipelines.
+
+### GHCR credentials
+- org: `openclawgenny-prog`
+- credentials: check `~/.openclaw/workspace/.env` or OpenClaw credential registry
+
+```bash
+# Login
+echo "$GHCR_PAT" | docker login ghcr.io -u openclawgenny-prog --password-stdin
+
+# Build and push
+docker build -t ghcr.io/openclawgenny-prog/my-service-backend:latest ./backend
+docker push ghcr.io/openclawgenny-prog/my-service-backend:latest
+```
+
+Then use `image: ghcr.io/openclawgenny-prog/my-service-backend:latest` in compose.
+
+---
+
+## Infrastructure Reference (this host)
+- **Portainer:** http://127.0.0.1:9000
+- **API Key:** ptr_KIihZqMjydnFofN4j/ypFBa8di1xT9JnXiL4gkQy0R4=
+- **Endpoint ID:** 3
+- **Docker access:** elevated exec only (`elevated: true`)

@@ -5,8 +5,8 @@ tags: [spawnable, git, ci-cd, repo]
 
 # Model Configuration
 model:
-  primary: github-copilot/grok-code-fast-1
-  fallback: github-copilot/gpt-5.1-codex
+  primary: github-copilot/gpt-5-mini
+  fallback: github-copilot/grok-code-fast-1
 
 # Agent Parameters
 maxConcurrent: 1

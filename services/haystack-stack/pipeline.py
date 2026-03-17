@@ -2,7 +2,7 @@
 """
 Haystack v2 pipeline server
   - PgvectorDocumentStore  (postgres-pgvector)
-  - Embeddings via Ollama  (all-minilm:latest — already running in ollama container)
+  - Embeddings via Ollama  (nomic-embed-text, 768-dim)
   - FastAPI REST API
   - NO torch / NO sentence-transformers / NO CUDA
 """
@@ -11,7 +11,10 @@ import os, time, logging, socket, json
 from typing import List, Optional
 
 import httpx
-from fastapi import FastAPI, HTTPException
+import psycopg2, psycopg2.extras
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware
 from pydantic import BaseModel
 import uvicorn
 from haystack import Document
@@ -29,7 +32,7 @@ PG_USER     = os.environ.get("POSTGRES_USER",     "andrei")
 PG_PASS     = os.environ.get("POSTGRES_PASSWORD", "PostgressGreenCat1!")
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST",       "ollama")
 OLLAMA_PORT = os.environ.get("OLLAMA_PORT",       "11434")
-EMBED_MODEL = os.environ.get("EMBED_MODEL",       "all-minilm:latest")
+EMBED_MODEL = os.environ.get("EMBED_MODEL",       "nomic-embed-text")
 API_HOST    = os.environ.get("HAYSTACK_API_HOST", "0.0.0.0")
 API_PORT    = int(os.environ.get("HAYSTACK_API_PORT", "8000"))
 
@@ -96,6 +99,48 @@ retriever = PgvectorEmbeddingRetriever(document_store=document_store, top_k=5)
 # ── FastAPI ───────────────────────────────────────────────────────────────────
 app = FastAPI(title="Haystack API", version="2.0")
 
+# ── API Key Auth Middleware ───────────────────────────────────────────────────
+NO_AUTH_PATHS = {"/health"}
+
+class ApiKeyMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        if request.url.path in NO_AUTH_PATHS:
+            return await call_next(request)
+        api_key = request.headers.get("X-API-Key", "").strip()
+        if not api_key:
+            return JSONResponse(status_code=401, content={"error": "Unauthorized: missing X-API-Key header"})
+        # Validate key against Postgres
+        try:
+            conn = psycopg2.connect(
+                host=PG_HOST, port=PG_PORT, dbname=PG_DB, user=PG_USER, password=PG_PASS,
+                cursor_factory=psycopg2.extras.RealDictCursor
+            )
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT id, username, is_admin FROM rag_users WHERE api_key = %s",
+                (api_key,)
+            )
+            row = cur.fetchone()
+            if row and not row["is_admin"]:
+                cur.execute(
+                    "SELECT project_id FROM haystack_user_projects WHERE user_id = %s",
+                    (row["id"],)
+                )
+                allowed_project_ids = [r["project_id"] for r in cur.fetchall()]
+            else:
+                allowed_project_ids = None  # admin sees all
+            conn.close()
+        except Exception as e:
+            log.error(f"Auth DB error: {e}")
+            return JSONResponse(status_code=500, content={"error": "Auth backend unavailable"})
+        if not row:
+            return JSONResponse(status_code=401, content={"error": "Unauthorized: invalid API key"})
+        request.state.user = dict(row)
+        request.state.user["allowed_project_ids"] = allowed_project_ids
+        return await call_next(request)
+
+app.add_middleware(ApiKeyMiddleware)
+
 class IndexRequest(BaseModel):
     documents: List[dict]   # [{"content": "...", "meta": {...}}]
 
@@ -130,15 +175,19 @@ def index_documents(req: IndexRequest):
     return {"indexed": len(docs)}
 
 @app.post("/documents/search")
-def search(req: SearchRequest):
+def search(req: SearchRequest, request: Request):
     retriever.top_k = req.top_k or 5
     query_emb = embed([req.query])[0]
     results = retriever.run(query_embedding=query_emb)
+    allowed = getattr(request.state, "user", {}).get("allowed_project_ids")  # None = all
+    docs = results["documents"]
+    if allowed is not None:
+        docs = [d for d in docs if str(d.meta.get("project_id", "")) in [str(p) for p in allowed]]
     return {
         "query": req.query,
         "results": [
             {"content": d.content, "score": d.score, "meta": d.meta}
-            for d in results["documents"]
+            for d in docs
         ],
     }
 

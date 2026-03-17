@@ -5,7 +5,7 @@ tags: [spawnable, testing, debugging, qa, validation]
 
 # Model Configuration
 model:
-  primary: github-copilot/gpt-5.1-codex-max
+  primary: github-copilot/claude-haiku-4.5
   fallback: github-copilot/grok-code-fast-1
 
 # Agent Parameters
